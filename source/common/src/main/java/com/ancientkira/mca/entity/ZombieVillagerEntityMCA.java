@@ -26,6 +26,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.monster.zombie.ZombieVillager;
+import net.minecraft.world.entity.npc.villager.VillagerData;
+import net.minecraft.world.entity.npc.villager.VillagerProfession;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -174,7 +176,12 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     @Override
     @SuppressWarnings("deprecation")
     public SpawnGroupData finalizeSpawn(ServerLevelAccessor world, DifficultyInstance difficulty, EntitySpawnReason spawnReason, @Nullable SpawnGroupData entityData) {
+        VillagerData presetData = getVillagerData();
+        boolean hadPresetProfession = !presetData.profession().is(VillagerProfession.NONE);
         SpawnGroupData data = super.finalizeSpawn(world, difficulty, spawnReason, entityData);
+        if (hadPresetProfession || spawnReason == EntitySpawnReason.CONVERSION) {
+            setVillagerData(presetData);
+        }
 
         if (getAgeState() == AgeState.UNASSIGNED) {
             if (random.nextFloat() < Config.getInstance().babyZombieChance) {
@@ -318,9 +325,24 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     @Override
     @Nullable
     public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params, ConversionParams.AfterConversion<T> afterConversion) {
-        EntityType<? extends Mob> convertedType = !isRemoved() && type.equals(EntityType.VILLAGER) ? getGenetics().getGender().getVillagerType() : type;
+        boolean curingToVillager = !isRemoved() && type.equals(EntityType.VILLAGER);
+        EntityType<? extends Mob> convertedType = curingToVillager ? getGenetics().getGender().getVillagerType() : type;
 
         UUID oldUuid = getUUID();
+        VillagerData savedVillagerData = getVillagerData();
+        int savedXp = getVillagerXp();
+        java.util.EnumMap<EquipmentSlot, ItemStack> savedEquipment = new java.util.EnumMap<>(EquipmentSlot.class);
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR || slot.getType() == EquipmentSlot.Type.HAND) {
+                ItemStack stack = getItemBySlot(slot);
+                if (!stack.isEmpty()) {
+                    savedEquipment.put(slot, stack.copy());
+                    if (curingToVillager) {
+                        setItemSlot(slot, ItemStack.EMPTY);
+                    }
+                }
+            }
+        }
 
         return (T) super.convertTo((EntityType) convertedType, params, mob -> {
             ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
@@ -337,13 +359,42 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
             if (mob instanceof VillagerEntityMCA villager) {
                 villager.setUUID(oldUuid);
                 villager.setInventory(inventory);
+                boolean hadArmor = false;
+                for (var entry : savedEquipment.entrySet()) {
+                    EquipmentSlot slot = entry.getKey();
+                    ItemStack stack = entry.getValue();
+                    if (stack.isEmpty()) continue;
+                    if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
+                        hadArmor = true;
+                    }
+                    if (InventoryUtils.getFirstSlotContainingItem(villager.getInventory(), s -> ItemStack.isSameItemSameComponents(s, stack)) < 0) {
+                        ItemStack remainder = villager.getInventory().addItem(stack.copy());
+                        if (!remainder.isEmpty() && level() instanceof ServerLevel serverLevel) {
+                            villager.spawnAtLocation(serverLevel, remainder);
+                        }
+                    }
+                    villager.setItemSlot(slot, stack.copy());
+                }
+                if (hadArmor) {
+                    villager.getVillagerBrain().setArmorWear(true);
+                }
                 villager.setAge(getAgeState().toAge());
+                villager.setVillagerData(savedVillagerData);
+                boolean hasJob = !savedVillagerData.profession().is(VillagerProfession.NONE)
+                        && !savedVillagerData.profession().is(VillagerProfession.NITWIT);
+                villager.setVillagerXp(hasJob ? Math.max(1, Math.max(savedXp, villager.getVillagerXp())) : Math.max(savedXp, villager.getVillagerXp()));
+                if (villager.level() instanceof ServerLevel serverLevel) {
+                    villager.refreshBrain(serverLevel);
+                }
             }
 
             if (mob instanceof ZombieVillagerEntityMCA zombie) {
                 zombie.setInventory(inventory);
-                zombie.setVillagerData(getVillagerData());
-                zombie.setVillagerXp(getVillagerXp());
+                for (var entry : savedEquipment.entrySet()) {
+                    zombie.setItemSlot(entry.getKey(), entry.getValue().copy());
+                }
+                zombie.setVillagerData(savedVillagerData);
+                zombie.setVillagerXp(savedXp);
                 zombie.setPersistenceRequired();
             }
 

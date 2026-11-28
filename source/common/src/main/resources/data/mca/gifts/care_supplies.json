@@ -1,0 +1,20 @@
+{
+  "items": {
+    "minecraft:milk_bucket": 8,
+    "minecraft:potion": 8,
+    "minecraft:bucket": 0,
+    "minecraft:golden_apple": 0
+  },
+  "conditions": [
+    {
+      "item": "minecraft:golden_apple",
+      "profession": "minecraft:cleric",
+      "satisfaction_boost": 12
+    },
+    {
+      "item": "minecraft:bucket",
+      "profession": "minecraft:farmer",
+      "satisfaction_boost": 8
+    }
+  ]
+}

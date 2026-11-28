@@ -40,7 +40,8 @@ public record FamilyTreeUUIDLookup(String search, boolean deceasedVillagersOnly)
                         entry.id(),
                         entry.getName(),
                         tree.getOrEmpty(entry.father()).map(FamilyTreeNode::getName).orElse(""),
-                        tree.getOrEmpty(entry.mother()).map(FamilyTreeNode::getName).orElse("")))
+                        tree.getOrEmpty(entry.mother()).map(FamilyTreeNode::getName).orElse(""),
+                        entry.isRevivalWhitelisted()))
                 .limit(deceasedVillagersOnly ? Long.MAX_VALUE : 16)
                 .collect(Collectors.toList());
         Network.sendToPlayer(new FamilyTreeUUIDResponse(list, deceasedVillagersOnly), player);

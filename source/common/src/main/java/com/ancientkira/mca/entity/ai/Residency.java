@@ -81,8 +81,6 @@ public class Residency {
                             }).findFirst();
                         }).ifPresent(profession -> {
                             VillagerProfession oldProfession = entity.getVillagerData().profession().value();
-                            // A workplace assignment replaces follow/stay orders, including for children.
-                            entity.getVillagerBrain().setMoveState(MoveState.MOVE, player);
                             if (oldProfession == profession) {
                                 return;
                             }
@@ -131,7 +129,7 @@ public class Residency {
     public void seekHome() { seekHome(false); }
 
     private void seekHome(boolean explicitRelocation) {
-        if (entity.requiresHome()) {
+        if (entity.requiresHome() && !com.ancientkira.mca.registry.ProfessionsMCA.isRaider(entity.getProfession())) {
             VillageManager manager = VillageManager.get((ServerLevel) entity.level());
             Optional<Village> current = getHomeVillage();
             Optional<Village> target = (!explicitRelocation ? manager.getOrEmpty(entity.getTrackedValue(RETURN_VILLAGE)) : Optional.<Village>empty())
@@ -247,14 +245,37 @@ public class Residency {
     }
 
     private static boolean validateBedPoi(ServerLevel level, BlockPos blockPos) {
+        return validateBedPoi(level, blockPos, null);
+    }
+
+    private static boolean validateBedPoi(ServerLevel level, BlockPos blockPos, java.util.UUID candidateUuid) {
         BlockState blockState = level.getBlockState(blockPos);
-        return !com.ancientkira.mca.server.world.data.PlayerBedClaims.reserved(level, blockPos)
-                && blockState.is(BlockTags.BEDS)
-                && blockState.hasProperty(BedBlock.OCCUPIED)
-                && !blockState.getValue(BedBlock.OCCUPIED);
+        if (com.ancientkira.mca.server.world.data.PlayerBedClaims.reserved(level, blockPos)
+                || com.ancientkira.mca.server.world.data.PlayerBedClaims.isBedOwnedByOther(level, blockPos, candidateUuid)
+                || com.ancientkira.mca.server.InfirmaryCare.isInfirmaryBed(level, blockPos)
+                || com.ancientkira.mca.server.InfirmaryCare.isRegisteredInfirmaryBed(level, blockPos)
+                || !blockState.is(BlockTags.BEDS)
+                || !blockState.hasProperty(BedBlock.OCCUPIED)
+                || blockState.getValue(BedBlock.OCCUPIED)) {
+            return false;
+        }
+        return com.ancientkira.mca.server.world.data.VillageManager.get(level).findNearestVillage(blockPos, 64)
+                .flatMap(v -> v.getBuildingAt(blockPos))
+                .filter(b -> b.getBuildingType().noBeds() || "inn".equals(b.getBuildingType().name()) || "infirmary".equals(b.getBuildingType().name()) || "prison".equals(b.getBuildingType().name()))
+                .isEmpty();
     }
 
     public void setHome(ServerPlayer player) {
+        ServerLevel level = (ServerLevel) player.level();
+        var buildingAtPlayer = com.ancientkira.mca.server.world.data.VillageManager.get(level).findNearestVillage(player.blockPosition(), 64)
+                .flatMap(v -> v.getBuildingAt(player.blockPosition()));
+        if (buildingAtPlayer.isPresent()) {
+            var b = buildingAtPlayer.get();
+            if (b.getBuildingType().noBeds() || "inn".equals(b.getBuildingType().name()) || "infirmary".equals(b.getBuildingType().name()) || "prison".equals(b.getBuildingType().name())) {
+                entity.sendChatMessage(player, "interaction.sethome.bedfail." + b.getBuildingType().name());
+                return;
+            }
+        }
         if (!entity.requiresHome() && !Relationship.IS_FAMILY.test(entity, player)
                 && !Relationship.IS_ROMANTIC_PARTNER.test(entity, player)) {
             entity.sendChatMessage(player, "interaction.sethome.temporary");
@@ -262,17 +283,16 @@ public class Residency {
         }
 
         // also trigger a building refresh, because why not
-        VillageManager manager = VillageManager.get((ServerLevel) player.level());
+        VillageManager manager = VillageManager.get(level);
         manager.processBuilding(player.blockPosition(), true, false);
 
         seekHome();
 
-        ServerLevel level = (ServerLevel) player.level();
         PoiManager poiManager = level.getPoiManager();
         Optional<GlobalPos> previousHome = entity.getBrain().getMemoryInternal(MemoryModuleType.HOME);
         poiManager.take(
                 registryEntry -> registryEntry.is(PoiTypes.HOME),
-                (registryEntry, blockPos) -> validateBedPoi(level, blockPos),
+                (registryEntry, blockPos) -> validateBedPoi(level, blockPos, entity.getUUID()),
                 player.blockPosition(),
                 8
         ).ifPresentOrElse(claimedHome -> {
@@ -300,7 +320,7 @@ public class Residency {
                             if (spouseVillager.level() == level) {
                                 poiManager.take(
                                         registryEntry -> registryEntry.is(PoiTypes.HOME),
-                                        (registryEntry, blockPos) -> validateBedPoi(level, blockPos),
+                                        (registryEntry, blockPos) -> validateBedPoi(level, blockPos, spouseVillager.getUUID()),
                                         claimedHome,
                                         12
                                 ).ifPresent(spouseBed -> {
@@ -321,7 +341,7 @@ public class Residency {
                         .forEach(childVillager -> {
                             poiManager.take(
                                     registryEntry -> registryEntry.is(PoiTypes.HOME),
-                                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos),
+                                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos, childVillager.getUUID()),
                                     claimedHome,
                                     12
                             ).ifPresent(childBed -> {
@@ -374,7 +394,7 @@ public class Residency {
         if (homeA.isPresent() && (homeB.isEmpty() || !homeB.get().dimension().equals(level.dimension()) || homeA.get().pos().distSqr(homeB.get().pos()) > 16 * 16)) {
             level.getPoiManager().take(
                     registryEntry -> registryEntry.is(PoiTypes.HOME),
-                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos),
+                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos, b.getUUID()),
                     homeA.get().pos(),
                     16
             ).ifPresent(claimedBed -> {
@@ -386,7 +406,7 @@ public class Residency {
         } else if (homeB.isPresent() && (homeA.isEmpty() || !homeA.get().dimension().equals(level.dimension()) || homeB.get().pos().distSqr(homeA.get().pos()) > 16 * 16)) {
             level.getPoiManager().take(
                     registryEntry -> registryEntry.is(PoiTypes.HOME),
-                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos),
+                    (registryEntry, blockPos) -> validateBedPoi(level, blockPos, a.getUUID()),
                     homeB.get().pos(),
                     16
             ).ifPresent(claimedBed -> {

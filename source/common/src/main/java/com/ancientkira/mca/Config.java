@@ -159,7 +159,7 @@ public final class Config extends CommonConfig {
      * Duration (in ticks) until a villager turns into a zombie after infection.
      * 20 ticks = 1 second; 72000 ticks = 1 hour.
      */
-    public int infectionTime = 72000;
+    public int infectionTime = 1200;
 
     ///////////////////////
     // Villager behavior //
@@ -182,8 +182,8 @@ public final class Config extends CommonConfig {
     public double raiderSelfRedemptionChancePerDay = 0.1;
     public boolean enableAutomaticVillageWars = true;
     public boolean enableAutomaticVillageRaids = true;
-    public double automaticVillageWarChancePerDay = 0.2;
-    public double automaticVillageRaidChancePerDay = 0.15;
+    public double automaticVillageWarChancePerDay = 0.04;
+    public double automaticVillageRaidChancePerDay = 0.03;
     public boolean enableFamilyRequestLetters = true;
     public int villagerDivorceRequestHearts = -25;
     public double familyRequestChancePerDay = 0.25;
@@ -398,7 +398,7 @@ public final class Config extends CommonConfig {
     /**
      * Time (in ticks) before villagers can procreate again.
      */
-    public int procreationCooldown = 72000;
+    public int procreationCooldown = 200;
 
 
     /////////////
@@ -618,6 +618,10 @@ public final class Config extends CommonConfig {
      * Fraction (0–1) of villages left as vanilla villages.
      */
     public float fractionOfVanillaVillages = 0;
+
+    /** Per resident, among generated Overworld village villagers that would otherwise convert to MCA. */
+    public float villagePiglinChance = 0.10F;
+    public float villageVanillaVillagerChance = 0.10F;
 
     /**
      * Fraction (0–1) of vanilla zombie villagers.

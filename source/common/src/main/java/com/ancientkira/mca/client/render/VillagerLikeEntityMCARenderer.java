@@ -86,6 +86,9 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
             if (anim == ItemUseAnimation.CROSSBOW) {
                 return HumanoidModel.ArmPose.CROSSBOW_CHARGE;
             }
+            if (anim == ItemUseAnimation.EAT || anim == ItemUseAnimation.DRINK) {
+                return HumanoidModel.ArmPose.ITEM;
+            }
         }
         if (!(mob.isUsingItem() && mob.getUseItem().has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS))
                 && itemStack.getItem() instanceof net.minecraft.world.item.CrossbowItem
@@ -101,6 +104,9 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
     @Override
     protected void setupRotations(VillagerRenderState state, PoseStack poseStack, float bodyRot, float entityScale) {
         super.setupRotations(state, poseStack, bodyRot, entityScale);
+        if (state.mcaProcreating) {
+            poseStack.mulPose(Axis.YP.rotationDegrees(state.ageInTicks * 45.0F));
+        }
         // Use the same whole-body swimming tilt and offset as Minecraft's player renderer.
         if (state.swimAmount > 0 && !state.hasPose(Pose.SLEEPING) && state.deathTime <= 0) {
             float targetAngle = state.isInWater ? -90.0F - state.xRot : -90.0F;
@@ -117,6 +123,9 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
     @Override
     public void extractRenderState(T entity, VillagerRenderState state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
+        state.isUsingItem = entity.isUsingItem();
+        state.useItemHand = entity.getUsedItemHand();
+        state.ticksUsingItem = entity.getTicksUsingItem();
         state.mcaAnimationId = entity.getUUID();
         state.mcaRunning = entity.isSprinting() || entity.getSpeed() > entity.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED) * 0.75;
         state.mcaClimbing = entity.onClimbable();
@@ -125,6 +134,8 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
         state.mcaSleeping = entity.isSleeping();
         state.mcaHurtFace = entity.hurtTime > 0;
         state.mcaScaredFace = entity.getVillagerBrain().isPanicking();
+        state.mcaProcreating = entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA villager
+                && villager.getRelationships().isProcreating();
         if (entity.isSleeping() || (entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA patient && patient.isRestingInInfirmary()
                 && entity.level().getBlockState(entity.blockPosition()).is(net.minecraft.tags.BlockTags.BEDS))) {
             state.pose = net.minecraft.world.entity.Pose.SLEEPING;
@@ -143,6 +154,10 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
             }
         }
         state.mcaSwinging = entity.getAttackAnim(partialTicks) > 0;
+        ItemUseAnimation use = entity.isUsingItem() ? entity.getUseItem().getUseAnimation() : ItemUseAnimation.NONE;
+        state.mcaConsumePose = use == ItemUseAnimation.EAT ? 1 : use == ItemUseAnimation.DRINK ? 2 : 0;
+        state.mcaConsumeLeft = (entity.getMainArm() == HumanoidArm.LEFT)
+                == (entity.getUsedItemHand() == net.minecraft.world.InteractionHand.MAIN_HAND);
         if (state.nameTag != null) {
             state.nameTag = net.minecraft.network.chat.Component.literal(
                     com.ancientkira.mca.entity.FamilyNames.nameTag(state.nameTag.getString(),

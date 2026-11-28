@@ -4,6 +4,7 @@ import com.ancientkira.mca.client.gui.SkinLibraryScreen;
 import com.ancientkira.mca.client.resources.ClientSkinCatalog;
 import com.ancientkira.mca.client.tts.SpeechManager;
 import com.ancientkira.mca.entity.VillagerEntityMCA;
+import com.ancientkira.mca.entity.PlayerDimensions;
 import com.ancientkira.mca.entity.VillagerLike;
 import com.ancientkira.mca.network.Network;
 import com.ancientkira.mca.network.c2s.ConfigRequest;
@@ -15,6 +16,7 @@ import java.util.*;
 
 public class MCAClient {
     public static final Map<UUID, VillagerLike<?>> playerData = new HashMap<>();
+    private static final Map<UUID, PlayerDimensions.Scale> playerCollisionScales = new HashMap<>();
     public static final Set<UUID> playerDataRequests = new HashSet<>();
     private static final DestinyManager destinyManager = new DestinyManager();
 
@@ -24,6 +26,7 @@ public class MCAClient {
 
     public static void onLogin() {
         playerData.clear();
+        playerCollisionScales.clear();
         playerDataRequests.clear();
         ClientSkinCatalog.clear();
         Network.sendToServer(new ConfigRequest());
@@ -84,8 +87,13 @@ public class MCAClient {
         SpeechManager.INSTANCE.tick(client);
     }
 
-    public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {
+    public static Optional<PlayerDimensions.Scale> getPlayerCollisionScale(UUID uuid) {
+        return getPlayerData(uuid).map(ignored -> playerCollisionScales.get(uuid));
+    }
+
+    public static void addPlayerData(UUID uuid, VillagerEntityMCA villager, PlayerDimensions.Scale collisionScale) {
         playerData.put(uuid, villager);
+        playerCollisionScales.put(uuid, collisionScale);
 
         Minecraft client = Minecraft.getInstance();
         if (client.level != null) {

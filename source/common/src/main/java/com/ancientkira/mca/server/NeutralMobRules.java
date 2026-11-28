@@ -50,7 +50,7 @@ public final class NeutralMobRules {
     public static void onBlockMined(ServerLevel world, VillagerEntityMCA miner, BlockPos pos, BlockState state) {
         if (!state.is(BlockTags.GUARDED_BY_PIGLINS)) return;
         for (Piglin piglin : world.getEntitiesOfClass(Piglin.class, miner.getBoundingBox().inflate(16),
-                piglin -> piglin.isAlive() && !piglin.isBaby() && piglin.hasLineOfSight(miner)
+                piglin -> !OverworldPiglins.resident(piglin) && piglin.isAlive() && !piglin.isBaby() && piglin.hasLineOfSight(miner)
                         && piglin.distanceToSqr(miner) <= 16 * 16)) {
             piglin.getBrain().eraseMemory(MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE);
             piglin.getBrain().setMemoryWithExpiry(MemoryModuleType.ANGRY_AT, miner.getUUID(), 600L);

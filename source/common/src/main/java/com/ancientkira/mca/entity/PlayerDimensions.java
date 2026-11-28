@@ -32,17 +32,10 @@ public final class PlayerDimensions {
         }
 
         if (player.level().isClientSide()) {
-            return ClientProxy.getPlayerData(player.getUUID()).map(PlayerDimensions::fromVillager);
+            return ClientProxy.getPlayerCollisionScale(player.getUUID());
         }
 
         return Optional.empty();
-    }
-
-    public static Scale fromVillager(VillagerLike<?> villager) {
-        if (villager.getPlayerModel() == VillagerLike.PlayerModel.VANILLA) {
-            return VANILLA_SCALE;
-        }
-        return new Scale(villager.getRawHorizontalScaleFactor(), villager.getRawVerticalScaleFactor());
     }
 
     public static Scale fromEntityData(CompoundTag entityData) {

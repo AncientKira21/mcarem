@@ -57,9 +57,11 @@ public class PersonalityModule {
         if (villager.getAgeState() == AgeState.TEEN) {
             input.add("$villager is a teen. ");
         }
+        var profKey = net.minecraft.core.registries.BuiltInRegistries.VILLAGER_PROFESSION.getKey(
+                villager.getVillagerData().profession().value());
         String profession = villager.getVillagerData().profession().is(VillagerProfession.NONE)
-                ? "unemployed" : translate(villager.getProfession().name().getString());
-        input.add("Your current profession is " + profession + ". ");
+                ? "unemployed" : translate(profKey.getPath());
+        input.add("Your current profession/job is " + profession + " (do not claim a different job like farmer unless your profession is actually farmer). ");
         input.add("Current health: " + villager.getHealth() + " out of " + villager.getMaxHealth() + ". ");
         input.add("Current movement: " + translate(villager.getVillagerBrain().getMoveState().name()) + ". ");
     }

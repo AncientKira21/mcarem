@@ -152,25 +152,22 @@ public class StayWithFamilyTask extends Behavior<VillagerEntityMCA> {
             return null;
         }
 
-        // 1. Spouses stay together above all else!
+        // 1. NPC spouses stay together (never auto-trail players 24/7 unless explicitly set to Follow)
         Optional<UUID> partnerUUID = villager.getRelationships().getPartnerUUID();
         if (partnerUUID.isPresent()) {
             UUID id = partnerUUID.get();
             Entity partner = level.getEntity(id);
-            if (partner == null) {
-                partner = level.getServer().getPlayerList().getPlayer(id);
-            }
-            if (partner instanceof LivingEntity living && living.isAlive() && !living.isRemoved()
+            if (partner instanceof VillagerEntityMCA living && living.isAlive() && !living.isRemoved()
                     && living.level().dimension().equals(level.dimension())
                     && villager.distanceToSqr(living) <= MAX_COMPANION_DISTANCE_SQR) {
                 return living;
             }
         }
 
-        // 2. Children, toddlers, babies, and teens stay near parents!
-        if (villager.getAgeState() != AgeState.ADULT) {
+        // 2. Young children (baby/toddler/child) stay near NPC parents; teens/adults roam freely
+        if (villager.getAgeState().ordinal() < AgeState.TEEN.ordinal()) {
             LivingEntity parent = villager.getRelationships().getParents()
-                    .filter(p -> p instanceof LivingEntity living && living.isAlive() && !living.isRemoved()
+                    .filter(p -> p instanceof VillagerEntityMCA living && living.isAlive() && !living.isRemoved()
                             && living.level().dimension().equals(level.dimension())
                             && villager.distanceToSqr(living) <= MAX_COMPANION_DISTANCE_SQR)
                     .map(LivingEntity.class::cast)

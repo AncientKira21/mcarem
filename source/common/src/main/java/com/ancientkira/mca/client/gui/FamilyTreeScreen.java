@@ -126,7 +126,7 @@ public class FamilyTreeScreen extends Screen {
 
         FamilyTreeNode selected = family.get(focusedEntityId);
 
-        Component label = selected == null ? title : Component.literal(selected.getName()).append("'s ").append(title);
+        Component label = selected == null ? title : Component.literal(selected.getFirstName()).append("'s ").append(title);
 
         context.centeredText(font, label, width / 2, 10, 16777215);
     }
@@ -206,7 +206,7 @@ public class FamilyTreeScreen extends Screen {
             this.id = node.id();
             this.deceased = node.isDeceased();
             this.relationship = node.getRelationshipState();
-            final MutableComponent text = Component.literal(MCA.isBlankString(node.getName()) || com.ancientkira.mca.server.world.data.FamilyTree.isUnnamedAdventurer(node) ? "Unknown relative" : node.getName());
+            final MutableComponent text = Component.literal(MCA.isBlankString(node.getFirstName()) || com.ancientkira.mca.server.world.data.FamilyTree.isUnnamedAdventurer(node) ? "Unknown relative" : node.getFirstName());
             this.label.add(text.setStyle(text.getStyle().withColor(node.gender().getColor())));
             if (!node.isPlayer() && !com.ancientkira.mca.server.world.data.FamilyTree.isUnnamedAdventurer(node)) {
                 this.label.add(node.getProfessionText().withStyle(ChatFormatting.GRAY));

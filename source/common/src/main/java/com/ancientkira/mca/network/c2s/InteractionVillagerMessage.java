@@ -26,6 +26,9 @@ public record InteractionVillagerMessage(String command, UUID villagerUUID) impl
         Entity v = player.level().getEntity(villagerUUID);
         if (v instanceof VillagerLike<?> villager && villager.getInteractions().handle(player, command)) {
             villager.getInteractions().stopInteracting();
+        } else if (v instanceof net.minecraft.world.entity.Mob mob
+                && com.ancientkira.mca.server.NativeSocial.supported(mob)) {
+            com.ancientkira.mca.server.NativeSocial.handleCommand(player, mob, command);
         }
     }
 

@@ -35,10 +35,19 @@ public final class PortalHomecoming {
     }
     public static boolean isReturning(VillagerEntityMCA person) {
         if (person.isKidnapped() || person.isNoAi() || PortalPursuit.active(person)) return false;
-        if (person.level().dimension() == Level.END)
-            return home(person).map(home -> home.dimension() != Level.END).orElse(true);
-        return person.level().dimension() == Level.NETHER
-                && home(person).filter(home -> home.dimension() != Level.NETHER).isPresent();
+        if (!(person.level() instanceof ServerLevel world)) return false;
+        if (world.dimension() == Level.END) {
+            return home(person).map(home -> home.dimension() != Level.END).orElse(true) && endExit(world) != null;
+        }
+        return world.dimension() == Level.NETHER
+                && home(person).filter(home -> home.dimension() != Level.NETHER).isPresent()
+                && hasNetherExit(world, person);
+    }
+
+    private static boolean hasNetherExit(ServerLevel world, VillagerEntityMCA person) {
+        return world.getPoiManager().getInSquare(type -> type.is(PoiTypes.NETHER_PORTAL),
+                        person.blockPosition(), 128, PoiManager.Occupancy.ANY)
+                .map(record -> record.getPos()).anyMatch(world::hasChunkAt);
     }
     public static void tick(VillagerEntityMCA person) {
         if (!(person.level() instanceof ServerLevel world) || !person.isAlive()) return;

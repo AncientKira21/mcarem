@@ -30,8 +30,15 @@
     "MixinInventory",
     "MixinIronGolem",
     "MixinLivingEntity",
+    "LivingEntityAccessor",
     "MixinMilkBucketItem",
     "MixinMob",
+    "MixinAbstractPiglin",
+    "MixinPigLightning",
+    "MixinHoglinAi",
+    "MixinPiglinAi",
+    "MixinPiglinBruteAi",
+    "MixinSummonCommand",
     "MixinSlime",
     "MixinLevelGraveFlowers",
     "MixinBlocksAttacks",
@@ -83,7 +90,9 @@
     "client.MixinIronGolemModel",
     "client.MixinEditBox",
     "client.MixinCorpseCreativeTabs",
-    "client.MixinSetupGui"
+    "client.MixinSetupGui",
+    "client.MixinSetupDebugOverlay",
+    "client.MixinCinematicHeldBookStation"
   ],
   "injectors": {
     "defaultRequire": 1

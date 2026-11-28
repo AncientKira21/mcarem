@@ -12,10 +12,13 @@ import java.util.UUID;
 public class Memories {
     public static final int MAX_HEARTS = Integer.MAX_VALUE;
     public static final int MIN_HEARTS = Integer.MIN_VALUE;
+    public static final int HEART_TIER_THRESHOLD = 1000;
+    private static final int FAMILY_HEART_FLOOR = -20;
 
     private final UUID playerUUID;
     private final VillagerBrain<?> brain;
     private int hearts;
+    private boolean heartsEdited;
     private int raiderDisposition;
     public int getRaiderDisposition() { return raiderDisposition; }
     public void setRaiderDisposition(int value) { raiderDisposition = Integer.signum(value); brain.updateMemories(this); }
@@ -41,6 +44,7 @@ public class Memories {
 
         memories.raiderDisposition = tag.getIntOr("raiderDisposition", 0);
         memories.hearts = tag.getInt("hearts").orElse(0);
+        memories.heartsEdited = tag.getBooleanOr("heartsEdited", false);
         memories.interactionFatigue = tag.getInt("interactionFatigue").orElse(0);
         memories.dialogueType = DialogueType.byId(tag.getInt("dialogueType").orElse(0));
         memories.lastSeen = tag.getLong("lastSeen").orElse(0L);
@@ -57,12 +61,33 @@ public class Memories {
     }
 
     public void setHearts(int value) {
-        this.hearts = value;
+        if (hearts >= HEART_TIER_THRESHOLD && value < hearts) return;
+        storeHearts(value);
+    }
+
+    public void setEditedHearts(int value) {
+        heartsEdited = value < FAMILY_HEART_FLOOR;
+        storeHearts(value);
+    }
+
+    private void storeHearts(int value) {
+        hearts = value;
         brain.updateMemories(this);
     }
 
+    public void normalizeFamilyHearts() {
+        if (!heartsEdited && hearts < FAMILY_HEART_FLOOR && brain.isRelatedTo(playerUUID)) {
+            setHearts(FAMILY_HEART_FLOOR);
+        }
+    }
+
     public void modHearts(int value) {
-        setHearts((int) Math.clamp((long) this.hearts + value, MIN_HEARTS, MAX_HEARTS));
+        int next = (int) Math.clamp((long) hearts + value, MIN_HEARTS, MAX_HEARTS);
+        if (next < FAMILY_HEART_FLOOR && brain.isRelatedTo(playerUUID)) {
+            next = Math.max(next, heartsEdited ? Math.min(hearts, FAMILY_HEART_FLOOR) : FAMILY_HEART_FLOOR);
+        }
+        if (next >= FAMILY_HEART_FLOOR) heartsEdited = false;
+        setHearts(next);
     }
 
     public int getInteractionFatigue() {
@@ -102,6 +127,7 @@ public class Memories {
 
         nbt.putString("playerUUID", playerUUID.toString());
         nbt.putInt("hearts", hearts);
+        if (heartsEdited) nbt.putBoolean("heartsEdited", true);
         nbt.putInt("raiderDisposition", raiderDisposition);
         nbt.putInt("interactionFatigue", interactionFatigue);
         nbt.putInt("dialogueType", dialogueType.ordinal());

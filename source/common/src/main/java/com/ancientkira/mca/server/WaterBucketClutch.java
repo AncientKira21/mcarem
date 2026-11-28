@@ -139,6 +139,29 @@ public final class WaterBucketClutch {
         person.swing(person.getDominantHand());person.playSound(SoundEvents.BUCKET_FILL,1,1);
         person.getWaterClutchState().remove("Placed");person.getWaterClutchState().remove("Escape");return true;
     }
+    private static void reclaimOrClearWater(ServerLevel world, VillagerEntityMCA person, BlockPos water) {
+        if (!scoop(world, person, water)) {
+            if (world.hasChunkAt(water) && world.getFluidState(water).is(FluidTags.WATER) && world.getFluidState(water).isSource()) {
+                world.setBlock(water, Blocks.AIR.defaultBlockState(), 3);
+            }
+            var state = person.getWaterClutchState();
+            state.remove("Placed");
+            state.remove("VirtualPlacement");
+            state.remove("Escape");
+            state.remove("WaterContactAt");
+        }
+    }
+    public static void cleanupOnDeath(VillagerEntityMCA person) {
+        if (!(person.level() instanceof ServerLevel world)) return;
+        var state = person.getWaterClutchState();
+        if (!state.getBooleanOr("Placed", false)) return;
+        BlockPos water = new BlockPos(state.getIntOr("X", 0), state.getIntOr("Y", 0), state.getIntOr("Z", 0));
+        if (state.getStringOr("Dimension", "").equals(world.dimension().identifier().toString())) {
+            reclaimOrClearWater(world, person, water);
+        } else {
+            state.remove("Placed");
+        }
+    }
     public static boolean active(VillagerEntityMCA person) { return person.getWaterClutchState().getBooleanOr("Escape", false); }
     public static void tick(VillagerEntityMCA person) {
         if (!(person.level() instanceof ServerLevel world)) return;
@@ -170,8 +193,11 @@ public final class WaterBucketClutch {
             if (!state.getStringOr("Dimension", "").equals(world.dimension().identifier().toString())) { state.remove("Placed"); return; }
             boolean contacted = person.isInWater() && person.fallDistance < .5F
                     && person.getBoundingBox().intersects(new AABB(water));
-            if (contacted) scoop(world,person,water);
-            else if (now > state.getLongOr("Expires",0)) state.remove("Placed");
+            boolean expired = now > state.getLongOr("Expires", 0);
+            boolean movedAway = person.position().distanceToSqr(Vec3.atBottomCenterOf(water)) > 36.0D;
+            if (contacted || expired || movedAway || !person.isAlive() || person.isRemoved()) {
+                reclaimOrClearWater(world, person, water);
+            }
             return;
         }
         if (!person.isAlive() || person.isNoAi() || person.isKidnapped() || person.isPassenger()

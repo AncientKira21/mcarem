@@ -48,8 +48,32 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
 
     @Override
     public void handleServer(ServerPlayer player) {
+        if (action == Action.CANCEL) {
+            if (com.ancientkira.mca.server.BulkRevival.cancel(player)) {
+                player.sendSystemMessage(Component.literal("Cancelled revival."), true);
+            }
+            return;
+        }
+        if (action == Action.PURGE_VILLAGE || action == Action.PURGE_ALL) {
+            boolean villageOnly = action == Action.PURGE_VILLAGE;
+            int removed = com.ancientkira.mca.server.BulkRevival.purgeDeceased(player, villageOnly);
+            if (removed >= 0) {
+                player.sendSystemMessage(Component.literal("Purged " + removed + " deceased villager(s)"
+                        + (villageOnly ? " from this village." : " globally.")), true);
+            }
+            return;
+        }
+        if (action == Action.TOGGLE_WHITELIST) {
+            FamilyTree.get(player.level()).getOrEmpty(villager)
+                    .ifPresent(node -> node.setRevivalWhitelisted(!node.isRevivalWhitelisted()));
+            return;
+        }
         if (action == Action.REVIVE_ALL || action == Action.REVIVE_VILLAGE) {
-            com.ancientkira.mca.server.BulkRevival.enqueue(player, action == Action.REVIVE_VILLAGE);
+            com.ancientkira.mca.server.BulkRevival.enqueue(player, action == Action.REVIVE_VILLAGE, false);
+            return;
+        }
+        if (action == Action.REVIVE_VILLAGE_OUTLAWS) {
+            com.ancientkira.mca.server.BulkRevival.enqueue(player, true, true);
             return;
         }
         reviveSingle(player, false, 0);
@@ -73,11 +97,12 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
         MinecraftServer server = player.level().getServer();
         StoredVillager stored = findStoredVillager(server, villager, player.level());
         Entity existing = findLoadedEntity(server, villager);
-        if (existing instanceof VillagerLike<?>) {
-            if (!canPlaceAtPlayer(player, existing)) {
-                if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
-                return;
-            }
+        if (node.probablyGenerated() && node.getRevivalData().isEmpty() && !node.hasAppearanceData()
+                && stored == null && existing == null) {
+            if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.not_deceased"), true);
+            return;
+        }
+        if (existing instanceof LivingEntity) {
             restoreVillager(existing, player.position());
             if (!existing.teleportTo(player.level(), player.getX(), player.getY(), player.getZ(),
                     java.util.Set.of(), existing.getYRot(), existing.getXRot(), true)) {
@@ -92,10 +117,6 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
         }
         if (stored != null) {
             restoreVillager(stored.entity(), player.position());
-            if (!canPlaceAtPlayer(player, stored.entity())) {
-                if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
-                return;
-            }
             if (stored.level().addFreshEntity(stored.entity())) {
                 stored.tombstone().cleanupAfterRevival();
                 node.setDeceased(false);
@@ -117,17 +138,13 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
                         level, EntitySpawnReason.LOAD))
                 .orElse(null);
         if (revivalData.isPresent()) {
-            if (!(recordedVillager instanceof VillagerLike<?>)) {
+            if (!(recordedVillager instanceof LivingEntity)) {
                 MCA.LOGGER.error("Failed to load saved villager data for revival: {}", villager);
                 if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
                 return;
             }
             recordedVillager.setUUID(villager);
             restoreVillager(recordedVillager, spawnPosition);
-            if (!canPlaceAtPlayer(player, recordedVillager)) {
-                if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
-                return;
-            }
             if (level.addFreshEntity(recordedVillager)) {
                 node.setDeceased(false);
                 com.ancientkira.mca.server.RevivalCelebration.complete(recordedVillager, player.getUUID());
@@ -158,10 +175,6 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
             inheritRelativeGenetics(server, node, revived);
             revived.randomizeSkin();
         }
-        if (!canPlaceAtPlayer(player, revived)) {
-            if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
-            return;
-        }
         if (level.addFreshEntity(revived)) {
             node.setDeceased(false);
             com.ancientkira.mca.server.RevivalCelebration.complete(revived, player.getUUID());
@@ -170,13 +183,6 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
         } else {
             if (!quiet) player.sendSystemMessage(Component.translatable("gui.villager_reviver.error.spawn_failed"), true);
         }
-    }
-
-    private static boolean canPlaceAtPlayer(ServerPlayer player, Entity entity) {
-        // Overlap with the player is intentional; only solid blocks should reject revival.
-        var box = entity.getDimensions(net.minecraft.world.entity.Pose.STANDING).makeBoundingBox(player.position());
-        return player.level().getWorldBorder().isWithinBounds(box)
-                && !player.level().getBlockCollisions(entity, box).iterator().hasNext();
     }
 
     private static StoredVillager findStoredVillager(MinecraftServer server, UUID uuid, ServerLevel destination) {
@@ -306,6 +312,11 @@ public record VillagerReviverActionMessage(UUID villager, Action action) impleme
         REVIVE,
         DELETE,
         REVIVE_ALL,
-        REVIVE_VILLAGE
+        REVIVE_VILLAGE,
+        REVIVE_VILLAGE_OUTLAWS,
+        CANCEL,
+        PURGE_VILLAGE,
+        PURGE_ALL,
+        TOGGLE_WHITELIST
     }
 }

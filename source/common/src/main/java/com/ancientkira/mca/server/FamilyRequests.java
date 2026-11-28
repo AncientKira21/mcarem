@@ -46,7 +46,7 @@ public final class FamilyRequests {
             PlayerSaveData data = PlayerSaveData.get(player);
             if (orphan && data.getFamilyRequests().getOrDefault("adopt:" + person.getUUID(), 0L) > now) pendingAdoption = true;
             String type = strainedSpouse(person, player) ? "divorce"
-                    : orphan && player.level() == world && !player.isSpectator() && person.distanceToSqr(player) <= 128 * 128
+                    : orphan && AdoptionEffects.canAdopt(person, player) && player.level() == world && !player.isSpectator() && person.distanceToSqr(player) <= 128 * 128
                     && person.getVillagerBrain().getMemoriesForPlayer(player).getHearts() >= 0 ? "adopt" : null;
             if (type == null) continue;
             String key = type + ":" + person.getUUID();
@@ -111,8 +111,7 @@ public final class FamilyRequests {
             person.getRelationships().endRelationShip(RelationshipState.SINGLE);
             data.endRelationShip(RelationshipState.SINGLE);
             record(person, Component.translatable("mca.divorce.accepted", person.getName().getString(), player.getName().getString()));
-        } else if (type.equals("adopt") && available(person) && isChild(person)
-                && isOrphan(FamilyTree.get((ServerLevel) person.level()), person.getRelationships().getFamilyEntry())) {
+        } else if (type.equals("adopt") && available(person) && AdoptionEffects.canAdopt(person, player)) {
             var parent = data.getFamilyEntry();
             var spouse = data.getFamilyTree().getOrEmpty(parent.partner()).filter(node -> !node.isDeceased());
             person.getRelationships().getFamilyEntry().replaceParents(parent, spouse);

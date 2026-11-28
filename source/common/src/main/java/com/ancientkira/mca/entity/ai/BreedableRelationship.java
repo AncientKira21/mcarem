@@ -36,6 +36,7 @@ public class BreedableRelationship extends Relationship<VillagerEntityMCA> {
     private static final CDataParameter<Integer> LAST_PROCREATION = CParameter.create("LastProcreation", 0);
     private final Pregnancy pregnancy;
     private int procreateTick = -1;
+    private int loveGazeTicks = 0;
 
     public BreedableRelationship(VillagerEntityMCA entity) {
         super(entity);
@@ -64,7 +65,7 @@ public class BreedableRelationship extends Relationship<VillagerEntityMCA> {
     }
 
     public void startProcreating(long time) {
-        procreateTick = 60;
+        procreateTick = 40;
         entity.setTrackedValue(IS_PROCREATING, true);
         entity.setTrackedValue(LAST_PROCREATION, (int) time);
     }
@@ -75,25 +76,70 @@ public class BreedableRelationship extends Relationship<VillagerEntityMCA> {
         }
 
         if (!isProcreating()) {
+            if (loveGazeTicks > 0) {
+                loveGazeTicks--;
+                entity.getNavigation().stop();
+                getPartner().ifPresent(spouse -> {
+                    entity.getLookControl().setLookAt(spouse, 30.0F, 30.0F);
+                    if (spouse instanceof VillagerEntityMCA partnerVillager) {
+                        partnerVillager.getNavigation().stop();
+                        partnerVillager.getLookControl().setLookAt(entity, 30.0F, 30.0F);
+                    }
+                });
+                if (entity.level() instanceof net.minecraft.server.level.ServerLevel sl && loveGazeTicks % 15 == 0) {
+                    sl.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                            entity.getX(), entity.getY() + entity.getBbHeight() * 0.85, entity.getZ(),
+                            2, 0.25, 0.25, 0.25, 0.01);
+                }
+            }
             return;
         }
 
         if (procreateTick > 0) {
             procreateTick--;
             entity.getNavigation().stop();
-            entity.level().broadcastEntityEvent(entity, Status.VILLAGER_HEARTS);
+            if (entity.level() instanceof net.minecraft.server.level.ServerLevel sl && procreateTick % 4 == 0) {
+                sl.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                        entity.getX(), entity.getY() + entity.getBbHeight() * 0.85, entity.getZ(),
+                        3, 0.35, 0.35, 0.35, 0.02);
+                getPartner().ifPresent(spouse -> sl.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                        spouse.getX(), spouse.getY() + spouse.getBbHeight() * 0.85, spouse.getZ(),
+                        2, 0.3, 0.3, 0.3, 0.02));
+            }
         } else {
             getFamilyTree().getOrCreate(entity);
             getPartner().ifPresent(spouse -> {
                 pregnancy.procreate(spouse);
-
-                entity.setTrackedValue(IS_PROCREATING, false);
+                entity.getVillagerBrain().modifyMoodValue(5);
+                if (spouse instanceof ServerPlayer player) {
+                    entity.getVillagerBrain().getMemoriesForPlayer(player).modHearts(5);
+                    entity.sendChatMessage(player, "villager.love_gaze");
+                } else if (spouse instanceof VillagerEntityMCA partnerVillager) {
+                    entity.getVillagerBrain().getMemoriesForEntity(partnerVillager.getUUID()).modHearts(10);
+                    partnerVillager.getVillagerBrain().getMemoriesForEntity(entity.getUUID()).modHearts(10);
+                    partnerVillager.getVillagerBrain().modifyMoodValue(5);
+                    entity.sendChatToAllAround("villager.love_gaze");
+                }
+                if (entity.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+                    sl.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                            entity.getX(), entity.getY() + entity.getBbHeight() * 0.85, entity.getZ(),
+                            12, 0.5, 0.5, 0.5, 0.04);
+                    sl.playSound(null, entity.blockPosition(), net.minecraft.sounds.SoundEvents.VILLAGER_CELEBRATE,
+                            net.minecraft.sounds.SoundSource.NEUTRAL, 0.8F, 1.1F);
+                }
             });
+            entity.setTrackedValue(IS_PROCREATING, false);
+            loveGazeTicks = 60;
         }
     }
 
     public void giveGift(ServerPlayer player, Memories memory) {
         ItemStack stack = player.getMainHandItem();
+
+        if (com.ancientkira.mca.server.BabyTragedy.isCookedBabySteak(stack)) {
+            com.ancientkira.mca.server.BabyTragedy.onCookedBabyGifted(entity, player, stack);
+            return;
+        }
 
         if (!stack.isEmpty() && !handleSpecialCaseGift(player, stack)) {
             Optional<GiftType> gift = GiftType.bestMatching(entity, stack, player);
@@ -195,7 +241,7 @@ public class BreedableRelationship extends Relationship<VillagerEntityMCA> {
             //take the gift
             getGiftSaturation().add(stack);
             entity.level().broadcastEntityEvent(entity, Status.MCA_VILLAGER_POS_INTERACTION);
-            entity.getInventory().addItem(stack.split(1));
+            com.ancientkira.mca.server.NativeSocial.giftInventory(entity).addItem(stack.split(1));
         }
 
         //modify mood and hearts

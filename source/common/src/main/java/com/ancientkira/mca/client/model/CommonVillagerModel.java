@@ -83,8 +83,25 @@ public interface CommonVillagerModel<T> {
             part.yScale = 1.0f;
             part.zScale = 1.0f;
 
-            part.setRotation((float) Math.PI * 0.3f, 0.0f, 0.0f);
-            part.setPos(0.25f, (float) (5.0f - Math.pow(breastSize, 0.5) * 2.5f), -1.5f + breastSize * 0.25f);
+            float baseX = 0.25f;
+            float baseY = (float) (5.0f - Math.pow(breastSize, 0.5) * 2.5f);
+            float baseZ = -1.5f + breastSize * 0.25f;
+            float baseXRot = (float) Math.PI * 0.3f;
+            float baseYRot = 0.0f;
+            float baseZRot = 0.0f;
+            if (this instanceof net.minecraft.client.model.HumanoidModel<?> humanoid) {
+                baseX += humanoid.body.x;
+                baseY += humanoid.body.y;
+                baseZ += humanoid.body.z;
+                baseXRot += humanoid.body.xRot;
+                baseYRot += humanoid.body.yRot;
+                baseZRot += humanoid.body.zRot;
+                part.xScale *= humanoid.body.xScale;
+                part.yScale *= humanoid.body.yScale;
+                part.zScale *= humanoid.body.zScale;
+            }
+            part.setRotation(baseXRot, baseYRot, baseZRot);
+            part.setPos(baseX, baseY, baseZ);
         }
     }
 

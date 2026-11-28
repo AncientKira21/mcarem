@@ -61,6 +61,7 @@ public class Village implements Iterable<Building> {
     private final Set<UUID> blueprintHiddenRaiders = new HashSet<>();
     private Map<UUID, String> residentNames = new HashMap<>();
     private Map<UUID, Long> residentHomes = new HashMap<>();
+    private Map<Long, String> blueprintPlayerHomes = Map.of();
     private ListTag warCandidates = new ListTag();
     private final List<CompoundTag> conqueredVillages = new ArrayList<>();
     private float taxes = 0;
@@ -77,7 +78,9 @@ public class Village implements Iterable<Building> {
     private String villageType = "plains";
     private long nextVillageTypeCheck;
     private final Set<Integer> separateVillages=new HashSet<>();
-    private boolean autoScan = Config.getInstance().enableAutoScanByDefault;
+    private boolean autoScan = true;
+    private boolean allowHorseBorrowing;
+    private boolean allowOutlawPardon = false;
     private Identifier pathBlock = Identifier.withDefaultNamespace("dirt_path");
     private boolean customPathBlock;
     private BlockBoxExtended box = new BlockBoxExtended(0, 0, 0, 0, 0, 0);
@@ -90,6 +93,7 @@ public class Village implements Iterable<Building> {
         this.id = id;
 
         this.world = world;
+        this.autoScan = true;
     }
 
     public Village(CompoundTag v, ServerLevel world) {
@@ -113,6 +117,8 @@ public class Village implements Iterable<Building> {
             if (tag instanceof CompoundTag data) data.read("uuid", net.minecraft.core.UUIDUtil.CODEC).ifPresent(blueprintHiddenRaiders::add);
         }));
         residentHomes = NbtHelper.toMap(v.getCompound("residentHomes").orElseGet(CompoundTag::new), UUID::fromString, i -> i.asLong().orElse(0L));
+        blueprintPlayerHomes = NbtHelper.toMap(v.getCompoundOrEmpty("BlueprintPlayerHomes"),
+                Long::parseLong, tag -> tag.asString().orElse(""));
 
         if (v.contains("populationThresholdFloat")) {
             populationThreshold = v.getFloat("populationThresholdFloat").orElse(populationThreshold);
@@ -123,6 +129,8 @@ public class Village implements Iterable<Building> {
         this.world = world;
 
         autoScan = v.getBoolean("autoScan").orElse(true);
+        allowHorseBorrowing = v.getBooleanOr("allowHorseBorrowing", false);
+        allowOutlawPardon = v.getBooleanOr("allowOutlawPardon", false);
         automaticGuards=v.getBooleanOr("automaticGuards",false);
         clutchOverride=v.getBooleanOr("clutchOverride",false);
         ignoreBedCapacity=v.getBooleanOr("ignoreBedCapacity",false);
@@ -535,6 +543,12 @@ public class Village implements Iterable<Building> {
         }).map(k -> residentNames.getOrDefault(k.getKey(), "Unknown")).collect(Collectors.toList())).orElseGet(List::of);
     }
 
+    public List<String> getBlueprintPlayerResidents(int building) {
+        return getBuilding(building).map(room -> blueprintPlayerHomes.entrySet().stream()
+                .filter(entry -> room.containsPos(BlockPos.of(entry.getKey())))
+                .map(Map.Entry::getValue).sorted().toList()).orElseGet(List::of);
+    }
+
     public float getTaxes() {
         return taxes;
     }
@@ -644,8 +658,13 @@ public class Village implements Iterable<Building> {
         return villageType = landType.equals("plains") && waterColumns >= 3 ? "overwater" : landType;
     }
 
+    public boolean isHorseBorrowingAllowed() { return allowHorseBorrowing; }
+    public void setHorseBorrowingAllowed(boolean allow) { this.allowHorseBorrowing = allow; if (world != null) markDirty(); }
+    public boolean isOutlawPardonAllowed() { return allowOutlawPardon; }
+    public void setOutlawPardonAllowed(boolean allow) { this.allowOutlawPardon = allow; if (world != null) markDirty(); }
+
     public void setPolicy(String key,boolean value){
-        switch(key){case "underwater"->underwaterOverride=value;case "clutches"->clutchOverride=value;case "guards"->automaticGuards=value;case "beds"->ignoreBedCapacity=value;case "graves"->disableGraveMourning=value;case "taxes"->disableTaxMourning=value;default->throw new IllegalArgumentException("Unknown village policy");}if(world!=null)markDirty();
+        switch(key){case "underwater"->underwaterOverride=value;case "clutches"->clutchOverride=value;case "guards"->automaticGuards=value;case "beds"->ignoreBedCapacity=value;case "graves"->disableGraveMourning=value;case "taxes"->disableTaxMourning=value;case "horses"->allowHorseBorrowing=value;case "pardons"->allowOutlawPardon=value;default->throw new IllegalArgumentException("Unknown village policy");}if(world!=null)markDirty();
     }
     public void keepSeparateFrom(int id){separateVillages.add(id);}
     public boolean isSeparateFrom(Village other){return separateVillages.contains(other.id)||other.separateVillages.contains(id);}
@@ -866,6 +885,8 @@ public class Village implements Iterable<Building> {
         v.putFloat("marriageThresholdFloat", marriageThreshold);
         v.put("buildings", NbtHelper.fromList(buildings.values(), Building::save));
         v.putBoolean("autoScan", autoScan);
+        v.putBoolean("allowHorseBorrowing", allowHorseBorrowing);
+        v.putBoolean("allowOutlawPardon", allowOutlawPardon);
         v.putString("pathBlock", pathBlock.toString());
         v.putBoolean("customPathBlock", customPathBlock);
         v.put("mainRoomOverrides", NbtHelper.fromList(mainRoomOverrides.entrySet(), entry -> {
@@ -882,6 +903,8 @@ public class Village implements Iterable<Building> {
         CompoundTag data = save();
         data.putBoolean("BlueprintUnderwater", isUnderwater());
         if (world != null) {
+            data.put("BlueprintPlayerHomes", NbtHelper.fromMap(new CompoundTag(),
+                    PlayerBedClaims.blueprintHomes(world, this), Object::toString, StringTag::valueOf));
             data.put("PrisonInmates", com.ancientkira.mca.server.GolemPolice.inmates(world, this));
             ListTag choices = com.ancientkira.mca.server.VillageWarfare.get(world).nearby(this);
             releaseRecords().forEach((key, snapshot) -> {
@@ -1019,6 +1042,10 @@ public class Village implements Iterable<Building> {
     }
 
     public void updateResident(VillagerEntityMCA e) {
+        if (com.ancientkira.mca.registry.ProfessionsMCA.isRaider(e.getProfession())) {
+            removeResident(e);
+            return;
+        }
         residentNames.put(e.getUUID(), e.getName().getString());
 
         Optional<GlobalPos> home = e.getResidency().getHome();
@@ -1027,6 +1054,10 @@ public class Village implements Iterable<Building> {
         } else {
             residentHomes.remove(e.getUUID());
         }
+    }
+
+    public Map<UUID, Long> getResidentHomes() {
+        return residentHomes;
     }
 
     public Map<UUID, String> getBlueprintResidentNames() {

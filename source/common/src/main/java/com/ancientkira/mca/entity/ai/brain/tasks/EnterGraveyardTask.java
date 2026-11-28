@@ -134,16 +134,26 @@ public class EnterGraveyardTask extends EnterBuildingTask {
                 .filter(Building::isComplete);
     }
 
+    public static boolean hasRoomAtGrave(VillagerEntityMCA villager, BlockPos grave) {
+        Map<BlockPos, Integer> reservations = getMourningReservations(villager.level(), villager, grave);
+        int active = reservations.values().stream().mapToInt(Integer::intValue).sum();
+        return active < 3;
+    }
+
     private static Optional<BlockPos> findStandingPosition(Level level, VillagerEntityMCA villager, BlockPos grave) {
         Map<BlockPos, Integer> reservations = getMourningReservations(level, villager, grave);
+        int active = reservations.values().stream().mapToInt(Integer::intValue).sum();
+        if (active >= 3) {
+            return Optional.empty();
+        }
         BlockPos origin = villager.blockPosition();
         int villagerHash = villager.getUUID().hashCode();
         return getStandingPositions(grave)
+                .filter(position -> reservations.getOrDefault(position, 0) == 0)
                 .filter(position -> isGoodWalkTarget(level, villager, position))
                 .min(Comparator
                         .comparingInt((BlockPos position) -> isOppositeSide(origin, grave, position) ? 1 : 0)
                         .thenComparingInt(position -> Math.abs(position.getY() - grave.getY()))
-                        .thenComparingInt(position -> reservations.getOrDefault(position, 0))
                         .thenComparingInt(position -> position.distManhattan(origin))
                         .thenComparingInt(position -> position.hashCode() ^ villagerHash));
     }

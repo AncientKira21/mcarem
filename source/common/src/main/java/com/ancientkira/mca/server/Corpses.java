@@ -85,6 +85,14 @@ public final class Corpses extends SavedData {
         var stored = grave.createEntity(world, false);
         if (stored.isEmpty() || !(stored.get() instanceof LivingEntity entity)) return false;
         String victim = entity.getUUID().toString();
+        for (String existingToken : manager.records.keySet()) {
+            CompoundTag existing = manager.records.getCompound(existingToken).orElseGet(CompoundTag::new);
+            if (existing.getStringOr("Victim", "").equals(victim)) {
+                manager.handledDeaths.putBoolean(victim, true);
+                manager.setDirty();
+                return true;
+            }
+        }
         // Keep the grave's supporting block intact; never replace containers or constructed floors.
         BlockPos pos = grave.getBlockPos().below(2);
         BlockState old = world.getBlockState(pos);
@@ -96,18 +104,30 @@ public final class Corpses extends SavedData {
         body.putString("Token", UUID.randomUUID().toString()); body.putString("Victim", victim);
         body.putString("Name", grave.getEntityName().orElse(entity.getName().getString())); body.put("Appearance", appearance);
         body.putLong("Grave", grave.getBlockPos().asLong()); body.putString("GraveDimension", world.dimension().identifier().toString());
+        body.store("Ground", BlockState.CODEC, old);
         location(body, world, pos, "BLOCK");
-        CompoundTag entry = body.copy(); entry.store("Ground", BlockState.CODEC, old);
+        CompoundTag entry = body.copy();
         manager.records.put(key(body), entry); manager.handledDeaths.putBoolean(victim, true); manager.setDirty();
         world.setBlockAndUpdate(pos, BlocksMCA.CORPSE.defaultBlockState());
         if (world.getBlockEntity(pos) instanceof CorpseBlock.Data data) data.setBody(body);
         return true;
     }
+    private static BlockState restoredGround(ServerLevel world, BlockPos pos, CompoundTag entry) {
+        return entry.read("Ground", BlockState.CODEC).orElseGet(() -> {
+            BlockState below = world.getBlockState(pos.below());
+            if (below.is(net.minecraft.tags.BlockTags.DIRT) || below.is(Blocks.STONE)
+                    || below.is(Blocks.SAND) || below.is(Blocks.GRAVEL) || below.is(Blocks.DEEPSLATE)) {
+                return below;
+            }
+            return Blocks.DIRT.defaultBlockState();
+        });
+    }
     private void removeBlock(ServerLevel source, CompoundTag entry, boolean restoreGround) {
         ServerLevel world = world(source, entry); BlockPos pos = BlockPos.of(entry.getLongOr("Position", 0));
         if (world != null && world.hasChunkAt(pos) && world.getBlockEntity(pos) instanceof CorpseBlock.Data data
                 && key(data.body).equals(key(entry))) {
-            world.setBlockAndUpdate(pos, restoreGround ? entry.read("Ground", BlockState.CODEC).orElse(Blocks.AIR.defaultBlockState()) : Blocks.AIR.defaultBlockState());
+            CompoundTag groundSource = entry.contains("Ground") ? entry : data.body;
+            world.setBlockAndUpdate(pos, restoreGround ? restoredGround(world, pos, groundSource) : Blocks.AIR.defaultBlockState());
         }
     }
     public static List<ItemStack> drops(ServerLevel world, CorpseBlock.Data data) {
@@ -135,6 +155,7 @@ public final class Corpses extends SavedData {
         if (!previous.getStringOr("Kind", "").equals("ITEM")
                 || !previous.getStringOr("Holder", "").equals(item.getUUID().toString())) {
             body.putString("Token", UUID.randomUUID().toString()); body.remove("Expires");
+        body.remove("Grave"); body.remove("GraveDimension"); body.remove("Ground");
             item.getItem().set(DataComponents.CUSTOM_DATA, CustomData.of(body));
             CompoundTag entry = body.copy(); location(entry, world, item.blockPosition(), "ITEM");
             entry.putString("Holder", item.getUUID().toString()); manager.records.put(key(body), entry); manager.setDirty();
@@ -146,6 +167,7 @@ public final class Corpses extends SavedData {
         if (player == null || !manager.valid(world, body) || !world.getBlockState(pos).canBeReplaced()
                 || !world.mayInteract(player, pos) || !player.mayUseItemAt(pos, net.minecraft.core.Direction.UP, stack)) return false;
         body.putString("Token", UUID.randomUUID().toString()); body.remove("Expires");
+        body.remove("Grave"); body.remove("GraveDimension"); body.remove("Ground");
         BlockState state = BlocksMCA.CORPSE.defaultBlockState().setValue(CorpseBlock.WATERLOGGED,
                 world.getFluidState(pos).is(net.minecraft.world.level.material.Fluids.WATER));
         // The sleeping model extends beyond its block: require floor support and room
@@ -178,16 +200,23 @@ public final class Corpses extends SavedData {
     public static void tickBlock(CorpseBlock.Data data) {
         if (!(data.getLevel() instanceof ServerLevel world)) return;
         Corpses manager = get(world); CompoundTag entry = manager.record(data.body);
-        if (!manager.valid(world, data.body)) {
-            if (!entry.isEmpty()) manager.removeBlock(world, entry, true);
-            else world.removeBlock(data.getBlockPos(), false);
+        CompoundTag check = entry.isEmpty() ? data.body : entry;
+        if (!manager.valid(world, data.body) || manager.isRevivedNaturalCorpse(world, check, data.getBlockPos())) {
+            if (!entry.isEmpty()) {
+                manager.removeBlock(world, entry, true);
+                manager.records.remove(key(data.body));
+                manager.setDirty();
+            } else {
+                boolean natural = data.body.contains("Grave") || data.body.contains("Ground") || isBuried(world, data.getBlockPos());
+                world.setBlockAndUpdate(data.getBlockPos(), natural ? restoredGround(world, data.getBlockPos(), data.body) : Blocks.AIR.defaultBlockState());
+            }
             return;
         }
         if (!entry.getStringOr("Kind", "").equals("BLOCK") || world(world, entry) != world
                 || entry.getLongOr("Position", 0) != data.getBlockPos().asLong()) {
             CompoundTag copy = data.body.copy(); copy.putString("Token", UUID.randomUUID().toString()); copy.remove("Expires");
             data.setBody(copy); entry = copy.copy(); location(entry, world, data.getBlockPos(), "BLOCK");
-            entry.remove("Holder"); entry.remove("Ground"); manager.records.put(key(copy), entry); manager.setDirty();
+            entry.remove("Holder"); manager.records.put(key(copy), entry); manager.setDirty();
         }
         if (!data.body.getBooleanOr("Sealed", false) && world.getGameTime() % 20 == 0) smell(world, Vec3.atCenterOf(data.getBlockPos()));
     }
@@ -210,8 +239,20 @@ public final class Corpses extends SavedData {
     }
     public static void complete(Entity revived) {
         if (!(revived.level() instanceof ServerLevel world)) return;
-        // Bodies are permanent memorials, including after revival. Only move a revived
-        // entity if its actual spawn is blocked, so reviver use keeps the player's coordinates.
+        Corpses manager = get(world);
+        String victim = revived.getUUID().toString();
+        for (String token : List.copyOf(manager.records.keySet())) {
+            CompoundTag entry = manager.records.getCompound(token).orElseThrow();
+            if (entry.getStringOr("Victim", "").equals(victim) && (entry.contains("Ground") || entry.contains("Grave"))) {
+                manager.removeBlock(world, entry, true);
+                ServerLevel placedWorld = world(world, entry);
+                if (placedWorld != null && placedWorld.hasChunkAt(BlockPos.of(entry.getLongOr("Position", 0)))) {
+                    manager.records.remove(token);
+                }
+            }
+        }
+        manager.handledDeaths.remove(victim);
+        manager.setDirty();
         if (!world.getBlockCollisions(revived, revived.getBoundingBox()).iterator().hasNext()) return;
         BlockPos pos = revived.blockPosition();
         for (int dy = 0; dy <= 4; dy++) for (int dx : new int[]{0,1,-1}) for (int dz : new int[]{0,1,-1}) {
@@ -221,20 +262,49 @@ public final class Corpses extends SavedData {
             }
         }
     }
+    private boolean isRevivedNaturalCorpse(ServerLevel world, CompoundTag entry, BlockPos fallbackPos) {
+        boolean natural = entry.contains("Ground") || entry.contains("Grave");
+        if (!natural) return false;
+        try {
+            UUID victimId = UUID.fromString(entry.getStringOr("Victim", ""));
+            if (com.ancientkira.mca.server.world.data.FamilyTree.get(world).getOrEmpty(victimId)
+                    .map(node -> !node.isDeceased()).orElse(false)) return true;
+            for (ServerLevel level : world.getServer().getAllLevels()) {
+                Entity entity = level.getEntity(victimId);
+                if (entity != null && entity.isAlive() && !entity.isRemoved()) return true;
+            }
+            ServerLevel graveWorld = world(world, entry);
+            if (graveWorld == null) graveWorld = world;
+            BlockPos bodyPos = entry.contains("Position") ? BlockPos.of(entry.getLongOr("Position", 0)) : fallbackPos;
+            BlockPos gravePos = entry.contains("Grave") ? BlockPos.of(entry.getLongOr("Grave", 0)) : bodyPos != null ? bodyPos.above(2) : null;
+            if (gravePos != null && graveWorld.hasChunkAt(gravePos)) {
+                if (!(graveWorld.getBlockEntity(gravePos) instanceof TombstoneBlock.Data grave)
+                        || !grave.hasEntity() || !grave.storesEntity(victimId)) {
+                    return true;
+                }
+            }
+        } catch (IllegalArgumentException ignored) {
+            return true;
+        }
+        return false;
+    }
     public static void tick(ServerLevel world) {
         Corpses manager = get(world);
+        Set<String> seenVictims = new HashSet<>();
         for (String token : List.copyOf(manager.records.keySet())) {
             CompoundTag entry = manager.records.getCompound(token).orElseThrow();
-            if (!manager.valid(world, entry)) {
+            String victim = entry.getStringOr("Victim", "");
+            boolean duplicateNatural = (entry.contains("Ground") || entry.contains("Grave")) && !victim.isEmpty() && !seenVictims.add(victim);
+            BlockPos pos = BlockPos.of(entry.getLongOr("Position", 0));
+            if (!manager.valid(world, entry) || duplicateNatural || manager.isRevivedNaturalCorpse(world, entry, pos)) {
                 manager.removeBlock(world, entry, true);
                 ServerLevel placedWorld = world(world, entry);
                 if (entry.getStringOr("Kind", "").equals("BLOCK") && placedWorld != null
-                        && !placedWorld.hasChunkAt(BlockPos.of(entry.getLongOr("Position", 0)))) continue;
+                        && !placedWorld.hasChunkAt(pos)) continue;
             } else {
                 ServerLevel placedWorld = world(world, entry);
                 if (placedWorld == null) continue;
                 if (entry.getStringOr("Kind", "").equals("BLOCK")) {
-                    BlockPos pos = BlockPos.of(entry.getLongOr("Position", 0));
                     if (!placedWorld.hasChunkAt(pos)) continue;
                     if (placedWorld.getBlockEntity(pos) instanceof CorpseBlock.Data data && key(data.body).equals(token)) continue;
                 } else if (entry.getStringOr("Kind", "").equals("ITEM")) {

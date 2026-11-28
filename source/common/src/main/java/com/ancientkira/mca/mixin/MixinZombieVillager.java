@@ -36,9 +36,21 @@ abstract class MixinZombieVillager implements IVillagerEntity {
 
     @ModifyVariable(method = "setVillagerData", at = @At("HEAD"), ordinal = 0, argsOnly = true)
     private VillagerData setVillagerData(VillagerData villagerData) {
+        var profession = villagerData.profession().value();
         var professionKey = villagerData.profession().unwrapKey();
         if (professionKey.isPresent() && professionKey.get().identifier().getNamespace().equals("mca")) {
-            villagerData = villagerData.withProfession(net.minecraft.core.registries.BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE));
+            boolean isMcaZombie = (Object) this instanceof com.ancientkira.mca.entity.ZombieVillagerEntityMCA;
+            boolean disallowedOnZombie = com.ancientkira.mca.registry.ProfessionsMCA.isRaider(profession)
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.MAYOR
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.RULER
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.OUTLAW
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.CULTIST
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.ADVENTURER
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.MERCENARY
+                    || profession == com.ancientkira.mca.registry.ProfessionsMCA.WANDERING_TRADER;
+            if (!isMcaZombie || (mca$getSpawnReason() != EntitySpawnReason.CONVERSION && disallowedOnZombie)) {
+                villagerData = villagerData.withProfession(net.minecraft.core.registries.BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE));
+            }
         }
         return villagerData;
     }

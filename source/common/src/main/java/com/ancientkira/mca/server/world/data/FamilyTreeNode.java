@@ -56,6 +56,7 @@ public final class FamilyTreeNode {
     private UUID widowedPartner = Util.NIL_UUID;
     private RelationshipState relationshipState = RelationshipState.SINGLE;
     private boolean deceased;
+    private boolean revivalWhitelisted;
     private CompoundTag familyEmotions = new CompoundTag();
     public CompoundTag familyEmotions() { return familyEmotions; }
     public boolean mourningSpouse() {
@@ -98,6 +99,7 @@ public final class FamilyTreeNode {
         lastRevivalRescuer = nbt.read("lastRevivalRescuer", UUIDUtil.CODEC).orElse(null);
         profession = nbt.getString("profession").orElse(profession);
         deceased = nbt.getBoolean("isDeceased").orElse(false);
+        revivalWhitelisted = nbt.getBoolean("revivalWhitelisted").orElse(false);
         familyEmotions=nbt.getCompound("familyEmotions").map(CompoundTag::copy).orElseGet(CompoundTag::new);
         partner = nbt.read("spouse", UUIDUtil.CODEC).orElse(Util.NIL_UUID);
         widowedPartner = nbt.read("widowedPartner", UUIDUtil.CODEC).orElse(Util.NIL_UUID);
@@ -145,6 +147,17 @@ public final class FamilyTreeNode {
 
     public boolean isDeceased() {
         return deceased;
+    }
+
+    public boolean isRevivalWhitelisted() {
+        return revivalWhitelisted;
+    }
+
+    public void setRevivalWhitelisted(boolean revivalWhitelisted) {
+        if (this.revivalWhitelisted != revivalWhitelisted) {
+            this.revivalWhitelisted = revivalWhitelisted;
+            markDirty();
+        }
     }
 
     public void setDeceased(boolean deceased) {
@@ -211,7 +224,20 @@ public final class FamilyTreeNode {
         if (!spouse.equals(Util.NIL_UUID)) revivalData.store("MCAWidowedPartner", UUIDUtil.CODEC, spouse);
         if (entity instanceof VillagerEntityMCA person) {
             revivalData.putBoolean("MCARevivalRaider",com.ancientkira.mca.registry.ProfessionsMCA.isRaider(person.getProfession()));
-            person.getResidency().getRegistryVillage().ifPresent(village -> {
+            person.getResidency().getRegistryVillage()
+                    .or(() -> Village.findNearest(person).filter(village -> village.isWithinBorder(person)))
+                    .ifPresent(village -> {
+                        revivalData.putInt("MCARevivalVillage", village.getId());
+                        revivalData.putString("MCARevivalDimension", entity.level().dimension().identifier().toString());
+                    });
+        } else if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem golem
+                && (com.ancientkira.mca.server.GolemAllies.raider(golem) || com.ancientkira.mca.compat.HostileGolemCompat.hostile(golem))) {
+            revivalData.putBoolean("MCARevivalRaider", true);
+        } else if (entity instanceof net.minecraft.world.entity.npc.villager.Villager
+                || entity instanceof net.minecraft.world.entity.animal.golem.IronGolem
+                || (entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin
+                        && com.ancientkira.mca.server.OverworldPiglins.resident(piglin))) {
+            Village.findNearest(entity).filter(village -> village.isWithinBorder(entity)).ifPresent(village -> {
                 revivalData.putInt("MCARevivalVillage", village.getId());
                 revivalData.putString("MCARevivalDimension", entity.level().dimension().identifier().toString());
             });
@@ -570,6 +596,58 @@ public final class FamilyTreeNode {
         return true;
     }
 
+    public void recordParentKiller(UUID killer) {
+        for (UUID childId : java.util.List.copyOf(children)) {
+            rootNode.getOrEmpty(childId).ifPresent(child -> {
+                CompoundTag blocked = child.familyEmotions().getCompoundOrEmpty("AdoptionBlockedBy");
+                blocked.putBoolean(killer.toString(), true);
+                child.familyEmotions().put("AdoptionBlockedBy", blocked);
+                child.markDirty();
+            });
+        }
+    }
+
+    public boolean blocksAdoptionBy(UUID candidate) {
+        return familyEmotions().getCompoundOrEmpty("AdoptionBlockedBy").getBooleanOr(candidate.toString(), false);
+    }
+
+    public void markSharedChildrenSeparated(FamilyTreeNode formerPartner) {
+        for (UUID childId : java.util.List.copyOf(children)) {
+            rootNode.getOrEmpty(childId).filter(child -> child.isParent(formerPartner.id)).ifPresent(child -> {
+                child.familyEmotions().putString("SeparatedFather", child.father.toString());
+                child.familyEmotions().putString("SeparatedMother", child.mother.toString());
+                child.markDirty();
+            });
+        }
+    }
+
+    public void shareChildrenWithNewSpouse(FamilyTreeNode spouse) {
+        for (UUID childId : java.util.List.copyOf(children)) {
+            rootNode.getOrEmpty(childId).ifPresent(child -> {
+                if (child.blocksAdoptionBy(spouse.id) || child.blocksAdoptionBy(id)) return;
+                if (child.isParent(spouse.id)) {
+                    child.clearSeparatedParents();
+                    return;
+                }
+                boolean oneParent = child.streamParents().count() == 1;
+                boolean separated = child.father.toString().equals(child.familyEmotions().getStringOr("SeparatedFather", ""))
+                        && child.mother.toString().equals(child.familyEmotions().getStringOr("SeparatedMother", ""));
+                if (!oneParent && !separated) return;
+                boolean assigned = oneParent ? child.assignParent(spouse)
+                        : child.father.equals(id) ? child.setMother(spouse) : child.setFather(spouse);
+                if (assigned) child.clearSeparatedParents();
+            });
+        }
+    }
+
+    private void clearSeparatedParents() {
+        if (familyEmotions().contains("SeparatedFather") || familyEmotions().contains("SeparatedMother")) {
+            familyEmotions().remove("SeparatedFather");
+            familyEmotions().remove("SeparatedMother");
+            markDirty();
+        }
+    }
+
     public boolean clearParents() {
         return removeFather() | removeMother();
     }
@@ -691,6 +769,9 @@ public final class FamilyTreeNode {
         nbt.store("id", UUIDUtil.CODEC, id);
         nbt.putBoolean("isPlayer", isPlayer);
         nbt.putBoolean("isDeceased", deceased);
+        if (revivalWhitelisted) {
+            nbt.putBoolean("revivalWhitelisted", true);
+        }
         nbt.put("familyEmotions", familyEmotions.copy());
         nbt.putInt("gender", gender.getId());
         nbt.store("father", UUIDUtil.CODEC, father);

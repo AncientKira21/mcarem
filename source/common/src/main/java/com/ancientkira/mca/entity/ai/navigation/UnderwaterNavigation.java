@@ -2,6 +2,7 @@ package com.ancientkira.mca.entity.ai.navigation;
 
 import com.ancientkira.mca.entity.VillagerEntityMCA;
 import com.ancientkira.mca.entity.ai.MoveState;
+import com.ancientkira.mca.entity.ai.brain.tasks.HotTubTask;
 import com.ancientkira.mca.server.UnderwaterVillageSupport;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,7 +42,7 @@ public final class UnderwaterNavigation {
         var walk = person.getBrain().getMemoryInternal(MemoryModuleType.WALK_TARGET).orElse(null);
         return walk != null && person.position().distanceToSqr(walk.getTarget().currentPosition())
                 > Math.max(0.36, walk.getCloseEnoughDist() * walk.getCloseEnoughDist())
-                && (person.isSprinting() || walk.getSpeedModifier() > 0.6F)
+                && (person.isSprinting() || walk.getSpeedModifier() > 0.6F || HotTubTask.isUsingHotTubRoute(person))
                 || person.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET);
     }
 
@@ -49,6 +50,16 @@ public final class UnderwaterNavigation {
     public static boolean canEnterVillageWater(Mob mob) {
         return mob instanceof VillagerEntityMCA && !isNonSwimmingBaby(mob)
                 && UnderwaterVillageSupport.isAroundUnderwaterVillage(mob.level(), mob.blockPosition());
+    }
+
+    /** Lets an on-duty guard cross water when its current combat target is in it. */
+    public static boolean combatWaterPursuit(Mob mob) {
+        if (!(mob instanceof VillagerEntityMCA person) || !person.isGuard() || isNonSwimmingBaby(mob)
+                || person.getVillagerBrain().getMoveState() == MoveState.STAY
+                || person.isSleeping() || person.isPassenger()) return false;
+        var target = person.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).orElse(null);
+        return target != null && target.isAlive() && !target.isRemoved() && target.level() == person.level()
+                && target.isInWater();
     }
 
     public static boolean floorWalking(VillagerEntityMCA person) {
@@ -60,6 +71,7 @@ public final class UnderwaterNavigation {
         if (!wantsToSwim(person) || !person.isInWater() || person.isInLava() || person.isPassenger() || person.isSleeping()) return false;
         var target = person.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).orElse(null);
         return UnderwaterVillageSupport.isAroundUnderwaterVillage(person.level(), person.blockPosition())
+                || HotTubTask.isUsingHotTubRoute(person)
                 || target != null && target.isAlive() && target.isInWater() && person.getAirSupply() > 100;
     }
 

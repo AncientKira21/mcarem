@@ -26,6 +26,9 @@ abstract class MixinServerWorld extends Level implements WorldGenLevel {
             cancellable = true
     )
     private void onAddEntity(Entity entity, CallbackInfoReturnable<Boolean> info) {
+        if (entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin) {
+            com.ancientkira.mca.server.OverworldPiglins.rememberOrigin(piglin);
+        }
         if (SpawnQueue.getInstance().addVillager(entity)) {
             info.setReturnValue(false);
         }

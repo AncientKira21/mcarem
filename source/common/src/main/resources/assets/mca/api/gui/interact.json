@@ -104,10 +104,21 @@
     "constraints": ""
   },
   {
-    "identifier": "gui.button.armor",
+    "identifier": "gui.button.sitcushion",
     "x": -90,
     "y": 10,
     "row": 6,
+    "width": 80,
+    "height": 20,
+    "notifyServer": true,
+    "targetServer": false,
+    "constraints": ""
+  },
+  {
+    "identifier": "gui.button.armor",
+    "x": -90,
+    "y": 10,
+    "row": 7,
     "width": 80,
     "height": 20,
     "notifyServer": true,
@@ -119,7 +130,7 @@
     "identifier": "gui.button.execute",
     "x": -90,
     "y": 10,
-    "row": 7,
+    "row": 8,
     "width": 80,
     "height": 20,
     "notifyServer": true,
@@ -131,7 +142,7 @@
     "identifier": "gui.button.pardon",
     "x": -90,
     "y": 10,
-    "row": 7,
+    "row": 8,
     "width": 80,
     "height": 20,
     "notifyServer": true,
@@ -143,12 +154,24 @@
     "identifier": "gui.button.professions",
     "x": -90,
     "y": 10,
-    "row": 8,
+    "row": 9,
     "width": 80,
     "height": 20,
     "notifyServer": true,
     "targetServer": false,
     "constraints": "monarch",
+    "hideOnFail": true
+  },
+  {
+    "identifier": "gui.button.breakup",
+    "x": -90,
+    "y": 10,
+    "row": 10,
+    "width": 80,
+    "height": 20,
+    "notifyServer": true,
+    "targetServer": false,
+    "constraints": "can_breakup",
     "hideOnFail": true
   }
 ]

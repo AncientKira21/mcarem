@@ -22,7 +22,12 @@ public final class GuardPardons {
         var guard = world.getEntitiesOfClass(VillagerEntityMCA.class, outlaw.getBoundingBox().inflate(16),
                         person -> person.getProfession() == ProfessionsMCA.GUARD && person.isAlive()
                                 && !person.isKidnapped() && !person.isNoAi() && !person.isSleeping()
-                                && person.hasLineOfSight(outlaw) && person.distanceToSqr(outlaw) <= 256)
+                                && person.hasLineOfSight(outlaw) && person.distanceToSqr(outlaw) <= 256
+                                && person.getResidency().getHomeVillage()
+                                        .or(() -> outlaw.getResidency().getRegistryVillage())
+                                        .or(() -> com.ancientkira.mca.server.world.data.Village.findNearest(outlaw))
+                                        .map(com.ancientkira.mca.server.world.data.Village::isOutlawPardonAllowed)
+                                        .orElse(false))
                 .stream().min(Comparator.comparingDouble(outlaw::distanceToSqr));
         if (guard.isEmpty()) return;
         outlaw.getLongTermMemory().remember("guardPardonCheck", 24000);

@@ -102,7 +102,8 @@ public abstract class MixinIronGolem extends net.minecraft.world.entity.Mob impl
     @Inject(method = "canAttack(Lnet/minecraft/world/entity/LivingEntity;)Z", at = @At("HEAD"), cancellable = true)
     private void mca$skipGuardTargets(LivingEntity target, CallbackInfoReturnable<Boolean> cir) {
         IronGolem golem = (IronGolem) (Object) this;
-        if (com.ancientkira.mca.server.GolemPolice.prisoner(target)) { cir.setReturnValue(false); return; }
+        if (com.ancientkira.mca.server.OverworldPiglins.blocksAttack(golem, target)
+                || com.ancientkira.mca.server.GolemPolice.prisoner(target)) { cir.setReturnValue(false); return; }
         if (target.isSleeping() && (target instanceof net.minecraft.world.entity.monster.zombie.Zombie || target instanceof com.ancientkira.mca.entity.ZombieVillagerEntityMCA)) {
             cir.setReturnValue(false);
             return;

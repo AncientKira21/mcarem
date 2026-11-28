@@ -49,9 +49,16 @@ public class ExtendedMeleeAttackTask extends Behavior<Mob> {
         mobEntity.getBrain().setMemoryWithExpiry(MemoryModuleType.ATTACK_COOLING_DOWN, true, interval);
 
         // kill phrase
-        if (livingEntity.isDeadOrDying() && mobEntity instanceof Messenger messenger) {
-            if (mobEntity.getRandom().nextFloat() < 0.3) {
-                messenger.sendChatToAllAround("villager.kill");
+        if (livingEntity.isDeadOrDying()) {
+            if (mobEntity instanceof Messenger messenger) {
+                if (mobEntity.getRandom().nextFloat() < 0.3) {
+                    messenger.sendChatToAllAround("villager.kill");
+                }
+            } else if (mobEntity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin
+                    && com.ancientkira.mca.server.OverworldPiglins.resident(piglin)) {
+                if (piglin.getRandom().nextFloat() < 0.3) {
+                    com.ancientkira.mca.server.OverworldPiglins.sayGuardStuff(piglin, "villager.kill");
+                }
             }
         }
     }

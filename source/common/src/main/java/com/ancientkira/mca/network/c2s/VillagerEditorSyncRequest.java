@@ -169,7 +169,12 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
     @Override
     public void handleServer(ServerPlayer player) {
         Entity entity = player.level().getEntity(uuid);
+        if (entity instanceof net.minecraft.world.entity.Mob mob && com.ancientkira.mca.server.NativeSocial.supportsEditor(mob)) {
+            com.ancientkira.mca.server.NativeSocial.edit(player, mob, data());
+            return;
+        }
         switch (command) {
+            case "native_edit" -> com.ancientkira.mca.server.NativeSocial.edit(player, entity, data);
             case "skin", "hair", "layered_hair", "hair_base", "hair_bangs", "hair_back", "hair_front", "hair_extra", "clothing", "gender", "sync" ->
                     saveEntity(player, entity, data());
             case "profession" -> {
@@ -216,7 +221,7 @@ public record VillagerEditorSyncRequest(String command, UUID uuid, CompoundTag d
             String previousName = entity.getName().getString();
             villagerLike.syncFromEditor(merged);
             patch.getInt("EditorHearts").ifPresent(value ->
-                    villagerLike.getVillagerBrain().getMemoriesForPlayer(player).setHearts(value));
+                    villagerLike.getVillagerBrain().getMemoriesForPlayer(player).setEditedHearts(value));
             patch.getInt("EditorMood").ifPresent(value ->
                     com.ancientkira.mca.server.FamilyEmotions.overrideMood(villagerLike, value));
             if (getMcaData(patch).contains("InfectionProgress")) {

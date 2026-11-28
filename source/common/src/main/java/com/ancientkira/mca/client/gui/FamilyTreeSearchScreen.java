@@ -19,13 +19,13 @@ import java.util.UUID;
 
 public class FamilyTreeSearchScreen extends Screen {
     static final int DATA_WIDTH = 120;
-    private static final int RESULT_ROW_HEIGHT = 20;
-    private static final int RESULT_ROW_GAP = 1;
-    private static final int RESULTS_PER_PAGE = 5;
+    protected static final int RESULT_ROW_HEIGHT = 20;
+    protected static final int RESULT_ROW_GAP = 1;
+    protected static final int RESULTS_PER_PAGE = 5;
 
-    private List<FamilyTreeSearchEntry> list = new LinkedList<>();
+    protected List<FamilyTreeSearchEntry> list = new LinkedList<>();
     private ButtonWidget buttonPage;
-    private int pageNumber;
+    protected int pageNumber;
     protected String searchTerm = "";
 
     private FamilyTreeSearchEntry selectedVillager;
@@ -118,6 +118,7 @@ public class FamilyTreeSearchScreen extends Screen {
                 for (int lineIndex = 0; lineIndex < Math.min(2, lines.size()); lineIndex++) {
                     context.centeredText(font, lines.get(lineIndex), width / 2, textY + lineIndex * font.lineHeight, hover ? 0xFFD7D784 : 0xFFFFFFFF);
                 }
+                renderRowExtra(context, entry, y);
             } else {
                 break;
             }
@@ -158,8 +159,18 @@ public class FamilyTreeSearchScreen extends Screen {
         return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
     }
 
+    protected void renderRowExtra(GuiGraphicsExtractor context, FamilyTreeSearchEntry entry, int rowY) {
+    }
+
+    protected boolean mouseClickedExtra(MouseButtonEvent event) {
+        return false;
+    }
+
     @Override
     public boolean mouseClicked(@NonNull MouseButtonEvent event, boolean doubleClick) {
+        if (mouseClickedExtra(event)) {
+            return true;
+        }
         if (selectedVillager != null && event.button() == 0) {
             selectVillager(selectedVillager.name(), selectedVillager.uuid());
             return true;

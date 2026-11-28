@@ -1,0 +1,60 @@
+{
+  "auto": true,
+  "answers": [
+    {
+      "results": [
+        {
+          "baseChance": 6,
+          "conditions": [
+            {
+              "chance": 4,
+              "personality": "friendly"
+            },
+            {
+              "chance": 4,
+              "personality": "extroverted"
+            },
+            {
+              "chance": 3,
+              "age_group": "adult"
+            },
+            {
+              "chance": 10,
+              "hearts": {
+                "add": 0.0,
+                "max": 1.0,
+                "dividend": 100
+              }
+            }
+          ],
+          "actions": {
+            "say": "shake_hand.success",
+            "positive": 4
+          }
+        },
+        {
+          "baseChance": 2,
+          "applyFatigue": true,
+          "conditions": [
+            {
+              "chance": 5,
+              "personality": "odd"
+            },
+            {
+              "chance": 4,
+              "personality": "introverted"
+            },
+            {
+              "chance": 5,
+              "hearts_max": 0
+            }
+          ],
+          "actions": {
+            "say": "shake_hand.fail",
+            "negative": 2
+          }
+        }
+      ]
+    }
+  ]
+}

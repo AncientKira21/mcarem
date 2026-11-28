@@ -29,13 +29,17 @@ public record GetVillageRequest() implements HandleablePayload {
     public static void sendResponse(ServerPlayer player) {
         Optional<Village> village = Village.findNearest(player);
         if (village.isPresent()) {
+            Village v = village.get();
+            if (!v.isAutoScan()) {
+                v.setAutoScan(true);
+            }
             GraveyardManager.get(player.level()).reportToVillageManager(player);
-            village.get().updateMaxPopulation();
-            int reputation = village.get().getReputation(player);
-            boolean isVillage = village.get().isVillage();
-            Rank rank = Tasks.getRank(village.get(), player);
-            Set<String> ids = Tasks.getCompletedIds(village.get(), player);
-            GetVillageResponse response = new GetVillageResponse(village.get(), rank, reputation, isVillage, ids);
+            v.updateMaxPopulation();
+            int reputation = v.getReputation(player);
+            boolean isVillage = v.isVillage();
+            Rank rank = Tasks.getRank(v, player);
+            Set<String> ids = Tasks.getCompletedIds(v, player);
+            GetVillageResponse response = new GetVillageResponse(v, rank, reputation, isVillage, ids);
             var data = response.data();
             data.put("medicalInsuranceDetails", com.ancientkira.mca.server.MedicalInsurance.details(player));
             data.putString("medicalInsurance", com.ancientkira.mca.server.MedicalInsurance.status(player));

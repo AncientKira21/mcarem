@@ -113,7 +113,9 @@ public interface EntityRelationship {
         if (spouse instanceof ServerPlayer spouseEntity) {
             CriterionMCA.GENERIC_EVENT.trigger(spouseEntity, "marriage");
         }
-        getFamilyEntry().updatePartner(spouse, state);
+        FamilyTreeNode parent = getFamilyEntry();
+        parent.updatePartner(spouse, state);
+        parent.shareChildrenWithNewSpouse(getFamilyTree().getOrCreate(spouse));
         com.ancientkira.mca.entity.FamilyNames.shareSurname(this, spouse);
     }
 
@@ -132,7 +134,11 @@ public interface EntityRelationship {
     }
 
     default void endRelationShip(RelationshipState newState) {
-        getFamilyEntry().updatePartner(null, newState);
+        FamilyTreeNode parent = getFamilyEntry();
+        if (newState == RelationshipState.SINGLE && getRelationshipState().isMarried()) {
+            getFamilyTree().getOrEmpty(parent.partner()).ifPresent(parent::markSharedChildrenSeparated);
+        }
+        parent.updatePartner(null, newState);
     }
 
     default RelationshipState getRelationshipState() {

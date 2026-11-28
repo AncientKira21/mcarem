@@ -109,6 +109,10 @@ public class ChatAI {
                 .filter(villager -> isInConversationWith(player, villager))
                 .findFirst();
 
+        nearbyVillagers = nearbyVillagers.stream()
+                .filter(villager -> canReply(player, villager))
+                .sorted(Comparator.comparingDouble(player::distanceToSqr))
+                .toList();
         for (VillagerEntityMCA villager : nearbyVillagers) {
             String nickname = normalizeString(villager.getNickname(playerUUID));
             String name = getName(villager);
@@ -117,17 +121,20 @@ public class ChatAI {
                 return Optional.of(villager);
             }
         }
-        if (current.isPresent()) return current;
 
+        // Prefer a full name over a shared given name or nickname.
+        for (VillagerEntityMCA villager : nearbyVillagers) {
+            String name = getName(villager);
+            if (name.contains(" ") && containsWholeWord(normalizedMsg, name)) return Optional.of(villager);
+        }
         for (VillagerEntityMCA villager : nearbyVillagers) {
             String nickname = normalizeString(villager.getNickname(playerUUID));
-            if (containsWholeWord(normalizedMsg, nickname)) return Optional.of(villager);
-            for (String part : getName(villager).split(" ")) {
-                if (containsWholeWord(normalizedMsg, part)) return Optional.of(villager);
+            String firstName = getName(villager).split(" ", 2)[0];
+            if (containsWholeWord(normalizedMsg, nickname) || containsWholeWord(normalizedMsg, firstName)) {
+                return Optional.of(villager);
             }
         }
-
-        return Optional.empty();
+        return current.filter(villager -> canReply(player, villager));
     }
 
     private static boolean addresses(String message, String name) {

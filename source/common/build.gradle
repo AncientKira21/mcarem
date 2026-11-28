@@ -17,7 +17,7 @@ if (minecraft_version in ['26.2', '26.3']) {
                 filesMatching('**/MixinSetupGui.java') {
                     filter { String line -> line
                             .replace('import net.minecraft.client.gui.Gui;', 'import net.minecraft.client.gui.Hud;')
-                            .replace('@Mixin({Gui.class,', '@Mixin({Hud.class,') }
+                            .replace('@Mixin(Gui.class)', '@Mixin(Hud.class)') }
                 }
                 filesMatching('**/VillagerFishingHookRenderer.java') {
                     filter { String line -> line
@@ -82,6 +82,16 @@ if (minecraft_version in ['26.2', '26.3']) {
                                 .replace('.toList();', '.toList());')
                     }
                 }
+                filesMatching('**/MixinLivingEntity.java') {
+                    filter { String line ->
+                        (line.trim() == 'org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {'
+                                ? line.replace('org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {',
+                                        'org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> callback) {')
+                                : line)
+                                .replace('PlayerBedClaims.reserved(world, pos)) callback.cancel();',
+                                        'PlayerBedClaims.reserved(world, pos)) callback.setReturnValue(false);')
+                    }
+                }
             }
             filesMatching('**/VillagerFishingHookRenderer.java') {
                 filter { String line -> line.replace('gameRenderer.getGameRenderState()', 'gameRenderer.gameRenderState()') }
@@ -111,8 +121,8 @@ if (minecraft_version in ['26.2', '26.3']) {
             }
             filesMatching('**/MCAClient.java') {
                 filter { String line ->
-                    line.replace('public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {',
-                            'private static final java.util.concurrent.atomic.AtomicInteger MCA_CLIENT_VISUAL_IDS = new java.util.concurrent.atomic.AtomicInteger(-1000000);\n\n    public static void addPlayerData(UUID uuid, VillagerEntityMCA villager) {')
+                    line.replace('public class MCAClient {',
+                            'public class MCAClient {\n    private static final java.util.concurrent.atomic.AtomicInteger MCA_CLIENT_VISUAL_IDS = new java.util.concurrent.atomic.AtomicInteger(-1000000);')
                             .replace('playerData.put(uuid, villager);',
                                     'villager.setId(MCA_CLIENT_VISUAL_IDS.getAndDecrement());\n        playerData.put(uuid, villager);')
                 }
@@ -253,6 +263,8 @@ if (minecraft_version in ['26.2', '26.3']) {
                             .replace('livingTarget.invulnerableTime = 0;', 'livingTarget.setInvulnerableTime(0);')
                             .replace('new BlockPos(getCenter())', 'new BlockPos(getCenter().getX(), getCenter().getY(), getCenter().getZ())')
                             .replace('new BlockPos(pos)', 'new BlockPos(pos.getX(), pos.getY(), pos.getZ())')
+                            .replace('BlockPos.withinManhattanStream(feet, 12, 3, 12)', 'java.util.stream.StreamSupport.stream(BlockPos.withinBoxByManhattanDistance(feet, 12, 3, 12).spliterator(), false)')
+                            .replace('BlockPos.withinManhattanStream(feet, 16, 4, 16)', 'java.util.stream.StreamSupport.stream(BlockPos.withinBoxByManhattanDistance(feet, 16, 4, 16).spliterator(), false)')
                             .replace('BlockPos.withinManhattanStream(origin, xzDist, yDist, xzDist)', 'java.util.stream.StreamSupport.stream(BlockPos.withinBoxByManhattanDistance(origin, xzDist, yDist, xzDist).spliterator(), false)')
                             .replace('BlockPos.withinManhattanStream(center, maxChunkRange, 0, maxChunkRange)', 'java.util.stream.StreamSupport.stream(BlockPos.withinBoxByManhattanDistance(center, maxChunkRange, 0, maxChunkRange).spliterator(), false)')
                             .replaceAll(/\.swing\((\w+)\.getDominantHand\(\)\)/, '.swing($1.getDominantHand(), net.minecraft.world.item.component.SwingAnimation.DEFAULT)')

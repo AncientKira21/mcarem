@@ -108,21 +108,23 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     private final Map<net.minecraft.client.gui.components.AbstractWidget,Integer> miscRows=new java.util.IdentityHashMap<>();
     private int miscScroll, miscScrollMax;
     private int miscTop(){return height/2-80;}
+    private int scrollContentTop(){return "body".equals(page) ? height/2-56 : miscTop();}
     private int miscBottom(){return height-16;}
     private void scrollMisc(int delta){
         miscScroll=Math.max(0,Math.min(miscScrollMax,miscScroll+delta));
-        miscRows.forEach((widget,base)->{int y=base-miscScroll;widget.setY(y);widget.visible=y>=miscTop() && y+widget.getHeight()<=miscBottom();});
+        miscRows.forEach((widget,base)->{int y=base-miscScroll;widget.setY(y);widget.visible=y>=scrollContentTop() && y+widget.getHeight()<=miscBottom();});
     }
     private void configureMiscScroll(){
         miscRows.clear();miscScrollMax=0;
-        if(!"misc".equals(page))return;
+        if(!"misc".equals(page) && !"body".equals(page))return;
+        int top=scrollContentTop();
         for(var child:children())if(child instanceof net.minecraft.client.gui.components.AbstractWidget widget
-                && widget.getX()>=width/2 && widget.getX()<width/2+DATA_WIDTH && widget.getY()>=miscTop()){
+                && widget.getX()>=width/2 && widget.getX()<width/2+DATA_WIDTH && widget.getY()>=top){
             miscRows.put(widget,widget.getY());miscScrollMax=Math.max(miscScrollMax,widget.getY()+widget.getHeight()-miscBottom());
         }
         scrollMisc(0);
         if(miscScrollMax>0){
-            addRenderableWidget(new ButtonWidget(width/2+DATA_WIDTH+3,miscTop(),14,16,Component.literal("▲"),b->scrollMisc(-18)));
+            addRenderableWidget(new ButtonWidget(width/2+DATA_WIDTH+3,top,14,16,Component.literal("▲"),b->scrollMisc(-18)));
             addRenderableWidget(new ButtonWidget(width/2+DATA_WIDTH+3,miscBottom()-16,14,16,Component.literal("▼"),b->scrollMisc(18)));
         }
     }
@@ -333,25 +335,32 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
         previewButton.active = SpeechManager.INSTANCE.canPreviewVoiceTone();
     }
 
-    private void addSteveProportionsButton(int x, int y) {
+    private void addVanillaProportionButtons(int x, int y) {
+        int half = DATA_WIDTH / 2 - 1;
         addRenderableWidget(new TooltipButtonWidget(
-                x,
-                y,
-                STEVE_PROPORTIONS_BUTTON_WIDTH,
-                20,
-                Component.literal("V"),
-                Component.translatable("gui.villager_editor.steve_proportions.tooltip"),
+                x, y, half, 20,
+                Component.literal("Steve Size"),
+                Component.literal("Set normal Steve size (does not change gender)"),
                 b -> {
-                    setSteveProportions();
+                    setVanillaProportions(STEVE_RAW_WIDTH_SCALE, STEVE_RAW_HEIGHT_SCALE);
+                    init();
+                }
+        ));
+        addRenderableWidget(new TooltipButtonWidget(
+                x + half + 2, y, DATA_WIDTH - half - 2, 20,
+                Component.literal("Alex Size"),
+                Component.literal("Set normal Alex size (does not change gender)"),
+                b -> {
+                    setVanillaProportions(0.9375F, STEVE_RAW_HEIGHT_SCALE);
                     init();
                 }
         ));
     }
 
-    private void setSteveProportions() {
+    private void setVanillaProportions(float rawWidthScale, float rawHeightScale) {
         Genetics genetics = villager.getGenetics();
-        genetics.setGene(Genetics.SIZE, getSteveProportionsMarker(Genetics.SIZE));
-        genetics.setGene(Genetics.WIDTH, getSteveProportionsMarker(Genetics.WIDTH));
+        genetics.setGene(Genetics.SIZE, geneValueForRawScale(rawHeightScale, getNonGeneticVerticalScaleFactor()));
+        genetics.setGene(Genetics.WIDTH, geneValueForRawScale(rawWidthScale, getNonGeneticHorizontalScaleFactor()));
         villager.refreshDimensions();
     }
 
@@ -382,7 +391,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     private Integer editedHearts;
     private Integer editedMood;
 
-    private int integerChanger(int y, java.util.function.IntSupplier value, IntConsumer setValue, Component label) {
+    private int integerChanger(int y, java.util.function.IntSupplier value, IntConsumer setValue, Component label, boolean showHeartLimits) {
         int bw = 22;
         int centerX = width / 2 + bw * 2;
         int centerWidth = DATA_WIDTH - bw * 4;
@@ -419,6 +428,16 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 setValue.accept((int) Math.clamp(next, Integer.MIN_VALUE, Integer.MAX_VALUE));
                 input.setValue(Integer.toString(value.getAsInt()));
             }));
+        }
+        if (showHeartLimits) {
+            int half = DATA_WIDTH / 2;
+            addRenderableWidget(new ButtonWidget(width / 2, y + 22, half - 1, 20,
+                    Component.translatable("gui.villager_editor.hearts_min"),
+                    b -> input.setValue(Integer.toString(Memories.MIN_HEARTS))));
+            addRenderableWidget(new ButtonWidget(width / 2 + half, y + 22, DATA_WIDTH - half, 20,
+                    Component.translatable("gui.villager_editor.hearts_max"),
+                    b -> input.setValue(Integer.toString(Memories.MAX_HEARTS))));
+            return y + 44;
         }
         return y + 22;
     }
@@ -473,7 +492,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
             int w = DATA_WIDTH * 2 / pages.length;
             int x = (int) (width / 2.0 - pages.length / 2.0 * w);
             for (String p : pages) {
-                addRenderableWidget(new ButtonWidget(x, height / 2 - 105, w, 20, Component.translatable("gui.villager_editor.page." + p), sender -> setPage(p))).active = !isMainPageSelected(p);
+                addRenderableWidget(new ButtonWidget(x, height / 2 - 105, w, 20, Component.translatable("gui.villager_editor.page." + p), sender -> setPage(p))).active = !isMainPageSelected(p) && isPageTabEnabled(p);
                 x += w;
             }
 
@@ -483,43 +502,45 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 onClose();
             }));
 
-            boolean isPresetsPage = page.equals("presets");
-            boolean isTraitsPage = page.equals("traits");
-            int presetsX = width / 2 - DATA_WIDTH + 10;
+            if (shouldShowPresetsAndExportButtons()) {
+                boolean isPresetsPage = page.equals("presets");
+                boolean isTraitsPage = page.equals("traits");
+                int presetsX = width / 2 - DATA_WIDTH + 10;
 
-            presetsButton = addRenderableWidget(new ButtonWidget(
-                    presetsX,
-                    height / 2 - 80,
-                    75,
-                    20,
-                    Component.translatable("gui.mca.presets"),
-                    b -> setPage("presets")
-            ));
-            presetsButton.active = !isPresetsPage;
+                presetsButton = addRenderableWidget(new ButtonWidget(
+                        presetsX,
+                        height / 2 - 80,
+                        75,
+                        20,
+                        Component.translatable("gui.mca.presets"),
+                        b -> setPage("presets")
+                ));
+                presetsButton.active = !isPresetsPage;
 
-            exportSkinButton = addRenderableWidget(new ButtonWidget(
-                    width / 2 - DATA_WIDTH + 90,
-                    height / 2 - 80,
-                    75,
-                    20,
-                    isTraitsPage
-                            ? Component.translatable("gui.mca.trait_shaders",
-                            Component.translatable(Config.getInstance().enablePlayerShaders
-                                                   ? "gui.mca.trait_shaders.on" : "gui.mca.trait_shaders.off")
-                            .withStyle(Config.getInstance().enablePlayerShaders ? ChatFormatting.GREEN : ChatFormatting.GRAY))
-                            : Component.translatable(isPresetsPage ? "gui.mca.export_skin" : "gui.mca.quick_export"),
-                    b -> {
-                        if (page.equals("traits")) {
-                            Config.getInstance().enablePlayerShaders = !Config.getInstance().enablePlayerShaders;
-                            b.setMessage(Component.translatable("gui.mca.trait_shaders",
-                                    Component.translatable(Config.getInstance().enablePlayerShaders
-                                                    ? "gui.mca.trait_shaders.on" : "gui.mca.trait_shaders.off")
-                                            .withStyle(Config.getInstance().enablePlayerShaders ? ChatFormatting.GREEN : ChatFormatting.GRAY)));
-                        } else {
-                            exportSkinFromCurrentPage();
+                exportSkinButton = addRenderableWidget(new ButtonWidget(
+                        width / 2 - DATA_WIDTH + 90,
+                        height / 2 - 80,
+                        75,
+                        20,
+                        isTraitsPage
+                                ? Component.translatable("gui.mca.trait_shaders",
+                                Component.translatable(Config.getInstance().enablePlayerShaders
+                                                       ? "gui.mca.trait_shaders.on" : "gui.mca.trait_shaders.off")
+                                .withStyle(Config.getInstance().enablePlayerShaders ? ChatFormatting.GREEN : ChatFormatting.GRAY))
+                                : Component.translatable(isPresetsPage ? "gui.mca.export_skin" : "gui.mca.quick_export"),
+                        b -> {
+                            if (page.equals("traits")) {
+                                Config.getInstance().enablePlayerShaders = !Config.getInstance().enablePlayerShaders;
+                                b.setMessage(Component.translatable("gui.mca.trait_shaders",
+                                        Component.translatable(Config.getInstance().enablePlayerShaders
+                                                        ? "gui.mca.trait_shaders.on" : "gui.mca.trait_shaders.off")
+                                                .withStyle(Config.getInstance().enablePlayerShaders ? ChatFormatting.GREEN : ChatFormatting.GRAY)));
+                            } else {
+                                exportSkinFromCurrentPage();
+                            }
                         }
-                    }
-            ));
+                ));
+            }
         }
 
         addPreviewRotationWidgets();
@@ -552,7 +573,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 y += 24;
 
                 //age
-                if (!villagerUUID.equals(playerUUID)) {
+                if (!villagerUUID.equals(playerUUID) && shouldShowAgeSlider()) {
                     addRenderableWidget(new GeneSliderWidget(width / 2, y, DATA_WIDTH, 20, Component.translatable("gui.villager_editor.age"), 1.0 + villagerBreedingAge / (double) AgeState.getMaxAge(), b -> {
                         villagerBreedingAge = -(int) ((1.0 - b) * AgeState.getMaxAge()) + 1;
                         villager.setAge(villagerBreedingAge);
@@ -605,10 +626,11 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                     genetics.setGene(Genetics.SIZE, 0.80f);
                     genetics.setGene(Genetics.WIDTH, 0.80f);
                 } else {
-                    addSteveProportionsButton(width / 2, y);
-                    int buttonWidth = (DATA_WIDTH - STEVE_PROPORTIONS_BUTTON_WIDTH) / 2 - 2;
-                    addGeneSlider(width / 2 + STEVE_PROPORTIONS_BUTTON_WIDTH + 2, y, buttonWidth, Genetics.SIZE);
-                    addGeneSlider(width / 2 + STEVE_PROPORTIONS_BUTTON_WIDTH + 4 + buttonWidth, y, buttonWidth, Genetics.WIDTH);
+                    addVanillaProportionButtons(width / 2, y);
+                    y += 22;
+                    int buttonWidth = DATA_WIDTH / 2 - 1;
+                    addGeneSlider(width / 2, y, buttonWidth, Genetics.SIZE);
+                    addGeneSlider(width / 2 + buttonWidth + 2, y, DATA_WIDTH - buttonWidth - 2, Genetics.WIDTH);
                     y += 24;
                 }
 
@@ -874,16 +896,11 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                         ProfessionsMCA.WITCH,
                 }) {
                     ButtonWidget widget = addRenderableWidget(new ButtonWidget(width / 2 + (right ? DATA_WIDTH / 2 : 0), y, DATA_WIDTH / 2, 18, p.name(), b -> {
-                        CompoundTag compound = new CompoundTag();
-                        compound.putString("profession", BuiltInRegistries.VILLAGER_PROFESSION.getKey(p).toString());
-                        syncVillagerData();
-                        Network.sendToServer(new VillagerEditorSyncRequest("profession", villagerUUID, compound));
-                        requestVillagerData();
-                        professionButtons.forEach(button -> button.active = true);
-                        b.active = false;
+                        if (!canChangeProfession(p)) return;
+                        onProfessionSelected(p, professionButtons, b);
                     }));
                     professionButtons.add(widget);
-                    widget.active = villager.getProfession() != p;
+                    widget.active = canChangeProfession(p) && villager.getProfession() != p;
                     if (right) {
                         y += 18;
                     }
@@ -924,7 +941,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 //hearts
                 if (minecraft.player != null) {
                     Memories player = villager.getVillagerBrain().getMemoriesForPlayer(minecraft.player);
-                    y = integerChanger(y, () -> editedHearts == null ? player.getHearts() : editedHearts, value -> editedHearts = value, Component.translatable("gui.villager_editor.hearts"));
+                    y = integerChanger(y, () -> editedHearts == null ? player.getHearts() : editedHearts, value -> editedHearts = value, Component.translatable("gui.villager_editor.hearts"), true);
                     addRenderableWidget(new StringWidget(width / 2, y, DATA_WIDTH, 12,
                             Component.translatable("gui.villager_editor.hearts_limit", Memories.MAX_HEARTS), font));
                     y += 14;
@@ -936,7 +953,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 //mood
                 y = integerChanger(y, () -> editedMood == null ? villager.getVillagerBrain().getMoodValue() : editedMood,
                         value -> editedMood = value,
-                        Component.translatable("gui.villager_editor.mood"));
+                        Component.translatable("gui.villager_editor.mood"), false);
                 if (villager.getTrackedValue(VillagerLike.FAMILY_MOOD) != 0) {
                     addRenderableWidget(new ButtonWidget(width / 2, y, DATA_WIDTH, 20,
                             Component.translatable("gui.villager_editor.end_family_mood"), button -> {
@@ -1272,7 +1289,9 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     }
 
     private int fitColorPickerSize(int y, int preferredSize) {
-        return Math.clamp(preferredSize, 48, height - y - 8);
+        // Body and hair editors can scroll; the picker should not collapse to zero
+        // just because its initial row starts below the visible part of the screen.
+        return Math.clamp(preferredSize, 48, Math.max(48, height - 120));
     }
 
     private void addCharacterSubpageTabs(int y, String selectedPage) {
@@ -1364,23 +1383,36 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 .stream().sorted(java.util.Comparator.comparing(c -> !isCurrentOnlineClothing(c))).toList();
     }
 
+    private static boolean isOnlineOutfit(Clothing clothing) {
+        return com.ancientkira.mca.util.ImmersiveLibraryIds.contentId(clothing.getIdentifier()).orElse(0) > 0;
+    }
+
     private List<Clothing> getRandomClothingChoices() {
         Gender gender = villager.getGenetics().getGender();
-        String agePool = SkinSelection.agePool(villager.getAgeState());
-        if (agePool != null) {
-            return SkinSelection.clothingForProfession(ClientSkinCatalog.clothing().values(), gender, agePool);
-        }
-
         String profession = villagerUUID.equals(playerUUID)
                 ? "minecraft:none"
                 : BuiltInRegistries.VILLAGER_PROFESSION.getKey(villager.getVillagerData().profession().value()).toString();
-        String mappedProfession = SkinSelection.mapProfession(profession, Config.getInstance().professionConversionsMap);
-        List<Clothing> options = SkinSelection.clothingForProfession(ClientSkinCatalog.clothing().values(), gender, mappedProfession);
-        if (!options.isEmpty()) {
-            return options;
+        String agePool = SkinSelection.agePool(villager.getAgeState());
+        String requiredProfession = agePool == null ? profession : agePool;
+        String builtInProfession = agePool == null
+                ? SkinSelection.mapProfession(profession, Config.getInstance().professionConversionsMap) : agePool;
+        var available = ClientSkinCatalog.clothing().values();
+        var builtIn = available.stream().filter(c -> !isOnlineOutfit(c)).toList();
+        List<Clothing> choices = new ArrayList<>(SkinSelection.clothingForProfession(builtIn, gender, builtInProfession));
+        if (choices.isEmpty() && agePool == null) {
+            String fallback = SkinSelection.mapProfession("minecraft:none", Config.getInstance().professionConversionsMap);
+            choices.addAll(SkinSelection.clothingForProfession(builtIn, gender, fallback));
         }
-        String fallbackProfession = SkinSelection.mapProfession("minecraft:none", Config.getInstance().professionConversionsMap);
-        return SkinSelection.clothingForProfession(ClientSkinCatalog.clothing().values(), gender, fallbackProfession);
+        available.stream()
+                .filter(c -> isOnlineOutfit(c) && !c.exclude)
+                .filter(c -> Config.getInstance().enableSilvernaturalPack || !"Silvernatural".equalsIgnoreCase(c.onlineAuthor))
+                .filter(c -> c.profession != null && requiredProfession.equals(
+                        com.ancientkira.mca.server.OnlineClothingCatalog.normalizeProfession(c.profession)))
+                .filter(c -> !c.onlineAutomatic || Config.getInstance().automaticOnlineClothing
+                        && c.onlineAvailableAfter <= System.currentTimeMillis())
+                .filter(c -> SkinSelection.canWearClothing(c, gender))
+                .forEach(choices::add);
+        return choices;
     }
 
     private List<HairStyle> getHairStyleChoices() {
@@ -2019,8 +2051,8 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if(com.ancientkira.mca.client.gui.widget.DropdownWidget.scroll(this,scrollY))return true;
-        if("misc".equals(page) && miscScrollMax>0 && mouseX>=width/2 && mouseX<=width/2+DATA_WIDTH+18
-                && mouseY>=miscTop() && mouseY<=miscBottom()){
+        if(("misc".equals(page) || "body".equals(page)) && miscScrollMax>0 && mouseX>=width/2 && mouseX<=width/2+DATA_WIDTH+18
+                && mouseY>=scrollContentTop() && mouseY<=miscBottom()){
             scrollMisc((int)Math.round(-scrollY*18));return true;
         }
         if (isMouseOverMainPreview(mouseX, mouseY)) {
@@ -2126,7 +2158,7 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 if (villagerUUID.equals(playerUUID) && shouldUsePlayerModel() && Minecraft.getInstance().player != null) {
                     extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, Minecraft.getInstance().player);
                 } else {
-                    extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, villager);
+                    extractEntityPreview(context, x, y - 57, x + DATA_WIDTH, y + 95, 55, 0, mouseX, mouseY, delta, getPreviewEntity());
                 }
 
                 // hint for confused people
@@ -2235,6 +2267,36 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
 
     protected boolean shouldShowPageSelection() {
         return !isSelectionPage();
+    }
+
+    protected boolean isPageTabEnabled(String pageName) {
+        return true;
+    }
+
+    protected boolean shouldShowAgeSlider() {
+        return true;
+    }
+
+    protected boolean shouldShowPresetsAndExportButtons() {
+        return true;
+    }
+
+    protected boolean canChangeProfession(VillagerProfession profession) {
+        return true;
+    }
+
+    protected void onProfessionSelected(VillagerProfession p, List<ButtonWidget> professionButtons, net.minecraft.client.gui.components.Button clicked) {
+        CompoundTag compound = new CompoundTag();
+        compound.putString("profession", BuiltInRegistries.VILLAGER_PROFESSION.getKey(p).toString());
+        syncVillagerData();
+        Network.sendToServer(new VillagerEditorSyncRequest("profession", villagerUUID, compound));
+        requestVillagerData();
+        professionButtons.forEach(button -> button.active = canChangeProfession(p));
+        clicked.active = false;
+    }
+
+    protected LivingEntity getPreviewEntity() {
+        return villager;
     }
 
     private boolean isMainPageSelected(String mainPage) {

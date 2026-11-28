@@ -59,6 +59,7 @@ public abstract class EntityCommandHandler<T extends Entity & VillagerLike<?>> {
 
     public InteractionResult interactAt(Player player, Vec3 pos, @NotNull InteractionHand hand) {
         if (player instanceof ServerPlayer serverPlayer) {
+            entity.getVillagerBrain().getMemoriesForPlayer(serverPlayer);
             Network.sendToPlayer(new OpenGuiRequest(OpenGuiRequest.Type.INTERACT, entity), serverPlayer);
         }
         beginConversation(player);

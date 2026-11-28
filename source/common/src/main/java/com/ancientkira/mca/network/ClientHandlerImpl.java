@@ -35,11 +35,11 @@ public class ClientHandlerImpl implements ClientHandler {
         if(client.level==null)return;
         var entity=client.level.getEntity(message.entity());if(entity==null)return;
         var profile=com.ancientkira.mca.entity.VillagerFactory.newVillager(client.level).withUUID(entity.getUUID())
-                .withName(entity.getName().getString()).withAge(message.data().getIntOr("NativeAge",0)).withPosition(entity).build();
+                .withName(message.data().getStringOr("NativeName", entity.getName().getString())).withAge(message.data().getIntOr("NativeAge",0)).withPosition(entity).build();
         profile.getTypeDataManager().load(profile,message.data());profile.setId(entity.getId());
         net.minecraft.core.registries.BuiltInRegistries.VILLAGER_PROFESSION.get(net.minecraft.resources.Identifier.parse(message.data().getStringOr("NativeProfession","minecraft:none")))
                 .ifPresent(holder->profile.setProfession(holder.value()));
-        client.setScreen(new com.ancientkira.mca.client.gui.NativeInteractScreen(profile));
+        client.setScreen(new com.ancientkira.mca.client.gui.NativeInteractScreen(profile, message.data().getBooleanOr("NativeCanTrade", false)));
     }
     @Override
     public void handleGuiRequest(OpenGuiRequest message) {
@@ -81,6 +81,11 @@ public class ClientHandlerImpl implements ClientHandler {
                 entity = client.level.getEntity(message.villager());
                 assert entity != null;
                 client.setScreen(new VillagerEditorScreen(entity.getUUID(), Minecraft.getInstance().player.getUUID()));
+                break;
+            case NATIVE_VILLAGER_EDITOR:
+                if (client.level.getEntity(message.villager()) instanceof net.minecraft.world.entity.LivingEntity nativeMob) {
+                    client.setScreen(new com.ancientkira.mca.client.gui.NativeVillagerEditorScreen(nativeMob));
+                }
                 break;
             case LIMITED_VILLAGER_EDITOR:
                 entity = client.level.getEntity(message.villager());
@@ -182,6 +187,8 @@ public class ClientHandlerImpl implements ClientHandler {
         Screen screen = client.screen;
         if (screen instanceof VillagerEditorScreen gui) {
             gui.setVillagerData(message.getData());
+        } else if (screen instanceof com.ancientkira.mca.client.gui.NativeVillagerEditorScreen gui) {
+            gui.setNativeData(message.getData());
         }
     }
 
@@ -241,8 +248,10 @@ public class ClientHandlerImpl implements ClientHandler {
         assert client.level != null;
         VillagerEntityMCA villager = EntitiesMCA.PERSON.create(client.level, EntitySpawnReason.LOAD);
         assert villager != null;
-        villager.load(TagValueInput.create(ProblemReporter.DISCARDING, villager.registryAccess(), response.nbt()));
-        MCAClient.addPlayerData(response.uuid(), villager);
+        var data = response.nbt();
+        villager.load(TagValueInput.create(ProblemReporter.DISCARDING, villager.registryAccess(), data));
+        MCAClient.addPlayerData(response.uuid(), villager,
+                com.ancientkira.mca.entity.PlayerDimensions.fromEntityData(data));
     }
 
     @Override

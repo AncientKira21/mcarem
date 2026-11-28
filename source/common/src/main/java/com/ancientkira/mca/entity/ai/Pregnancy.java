@@ -104,7 +104,7 @@ public class Pregnancy {
     }
 
     static int getNaturalChildStartingAge() {
-        return AgeState.TODDLER.toAge();
+        return AgeState.BABY.toAge();
     }
 
     public VillagerEntityMCA createChild(Gender gender, VillagerEntityMCA partner) {
@@ -157,10 +157,17 @@ public class Pregnancy {
 
         long seed = random.nextLong();
         for (int i = 0; i < count; i++) {
-            boolean flip = mother.getGenetics().getGender() == Gender.MALE;
-            ItemStack stack = BabyItem.createItem(flip ? spouse : mother, flip ? mother : spouse, seed);
-            if (!(spouse instanceof Player player && player.addItem(stack))) {
-                mother.getInventory().addItem(stack);
+            if (spouse instanceof VillagerEntityMCA father && !(spouse instanceof Player)) {
+                Gender gender = random.nextBoolean() ? Gender.MALE : Gender.FEMALE;
+                VillagerEntityMCA child = createChild(gender, father);
+                child.setPos(mother.getX(), mother.getY(), mother.getZ());
+                WorldUtils.spawnEntity(mother.level(), child, EntitySpawnReason.BREEDING);
+            } else {
+                boolean flip = mother.getGenetics().getGender() == Gender.MALE;
+                ItemStack stack = BabyItem.createItem(flip ? spouse : mother, flip ? mother : spouse, seed);
+                if (!(spouse instanceof Player player && player.addItem(stack))) {
+                    mother.getInventory().addItem(stack);
+                }
             }
         }
     }

@@ -3,6 +3,8 @@ package com.ancientkira.mca.server;
 import com.ancientkira.mca.entity.VillagerEntityMCA;
 import com.ancientkira.mca.entity.ai.navigation.TerrainSafety;
 import com.ancientkira.mca.registry.ProfessionsMCA;
+import com.ancientkira.mca.server.world.data.Village;
+import com.ancientkira.mca.server.world.data.VillageManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.effect.MobEffects;
@@ -22,9 +24,25 @@ public final class InfirmaryCare {
     }
     private static final Map<VillagerEntityMCA, Stay> PATIENTS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private static final Map<com.ancientkira.mca.entity.ZombieVillagerEntityMCA, Stay> ZOMBIE_PATIENTS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final Map<net.minecraft.world.entity.monster.zombie.ZombifiedPiglin, Stay> ZOMBIFIED_PIGLIN_PATIENTS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private InfirmaryCare() { }
     public static boolean isPatient(VillagerEntityMCA person) { return PATIENTS.containsKey(person); }
     public static boolean isZombiePatient(com.ancientkira.mca.entity.ZombieVillagerEntityMCA zombie) { return ZOMBIE_PATIENTS.containsKey(zombie); }
+    public static boolean isZombifiedPiglinPatient(net.minecraft.world.entity.monster.zombie.ZombifiedPiglin piglin) { return ZOMBIFIED_PIGLIN_PATIENTS.containsKey(piglin); }
+    public static boolean isInfirmaryBed(ServerLevel world, BlockPos pos) {
+        return PATIENTS.entrySet().stream().anyMatch(e -> e.getKey().isAlive() && e.getKey().level() == world && e.getValue().bed.equals(pos))
+                || ZOMBIE_PATIENTS.entrySet().stream().anyMatch(e -> e.getKey().isAlive() && e.getKey().level() == world && e.getValue().bed.equals(pos))
+                || ZOMBIFIED_PIGLIN_PATIENTS.entrySet().stream().anyMatch(e -> e.getKey().isAlive() && e.getKey().level() == world && e.getValue().bed.equals(pos));
+    }
+    public static boolean isRegisteredInfirmaryBed(ServerLevel world, BlockPos pos) {
+        return VillageManager.get(world).findVillages(village -> village.isWithinBorder(pos, 0))
+                .anyMatch(village -> containsInfirmaryBed(village, pos));
+    }
+
+    private static boolean containsInfirmaryBed(Village village, BlockPos pos) {
+        return village.getBuildingsOfType("infirmary").anyMatch(building -> building.containsPos(pos));
+    }
+
     private static boolean sick(VillagerEntityMCA person) {
         return person.isInfected() || com.ancientkira.mca.compat.SickenedCompat.sick(person) || person.hasEffect(MobEffects.WITHER);
     }
@@ -40,13 +58,17 @@ public final class InfirmaryCare {
             if (stay != null) discharge(person, false);
             return;
         }
+        if (stay == null && (!emergency(person) && person.tickCount % 40 != 0
+                || !sick(person) && person.getHealth() > person.getMaxHealth() * .25F
+                || !emergency(person) && person.getInteractions().getInteractingPlayer().isPresent())) return;
+
+        var homeVillage = person.getResidency().getHomeVillage();
+        if (stay != null && (homeVillage.isEmpty() || !containsInfirmaryBed(homeVillage.get(), stay.bed))) {
+            discharge(person, false);
+            return;
+        }
         if (stay == null) {
-            if (!emergency(person) && person.tickCount % 40 != 0 || (!sick(person) && person.getHealth() > person.getMaxHealth() * .25F)
-                    || !emergency(person) && person.getInteractions().getInteractingPlayer().isPresent()) return;
-            var villages = emergency(person)
-                    ? com.ancientkira.mca.server.world.data.VillageManager.get(world).findVillages(v -> true)
-                    : person.getResidency().getHomeVillage().stream();
-            Optional<BlockPos> bed = villages.flatMap(v -> v.getBuildingsOfType("infirmary"))
+            Optional<BlockPos> bed = homeVillage.stream().flatMap(v -> v.getBuildingsOfType("infirmary"))
                     .flatMap(building -> building.getBlockPosStream())
                     .filter(pos -> world.hasChunkAt(pos))
                     .filter(pos -> BedCompatibility.isBed(world.getBlockState(pos))
@@ -57,6 +79,8 @@ public final class InfirmaryCare {
                     .filter(pos -> PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
                             && e.getKey().level() == world && e.getValue().bed.equals(pos)))
                     .filter(pos -> ZOMBIE_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
+                            && e.getKey().level() == world && e.getValue().bed.equals(pos)))
+                    .filter(pos -> ZOMBIFIED_PIGLIN_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
                             && e.getKey().level() == world && e.getValue().bed.equals(pos)))
                     .sorted(Comparator.comparingDouble(pos -> person.distanceToSqr(Vec3.atCenterOf(pos))))
                     .filter(pos -> { if (emergency(person)) return true; var path = person.getNavigation().createPath(pos, 1); return path != null && path.canReach(); })
@@ -130,6 +154,8 @@ public final class InfirmaryCare {
                             && e.getKey().level() == world && e.getValue().bed.equals(pos)))
                     .filter(pos -> ZOMBIE_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
                             && e.getKey().level() == world && e.getValue().bed.equals(pos)))
+                    .filter(pos -> ZOMBIFIED_PIGLIN_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
+                            && e.getKey().level() == world && e.getValue().bed.equals(pos)))
                     .filter(pos -> zombie.distanceToSqr(Vec3.atCenterOf(pos)) <= 128 * 128)
                     .sorted(Comparator.comparingDouble(pos -> zombie.distanceToSqr(Vec3.atCenterOf(pos))))
                     .filter(pos -> { var path = zombie.getNavigation().createPath(pos, 1); return path != null && path.canReach(); })
@@ -161,6 +187,76 @@ public final class InfirmaryCare {
     }
     public static void dischargeZombie(com.ancientkira.mca.entity.ZombieVillagerEntityMCA zombie) {
         ZOMBIE_PATIENTS.remove(zombie);
+        if (zombie.isSleeping()) zombie.stopSleeping();
+        zombie.getNavigation().stop();
+    }
+    public static void tickZombifiedPiglin(net.minecraft.world.entity.monster.zombie.ZombifiedPiglin zombie) {
+        if (!(zombie.level() instanceof ServerLevel world)) return;
+        Stay stay = ZOMBIFIED_PIGLIN_PATIENTS.get(zombie);
+        if (!zombie.isAlive() || zombie.isRemoved()) {
+            if (stay != null) dischargeZombifiedPiglin(zombie);
+            return;
+        }
+        if (stay == null) {
+            if (zombie.tickCount % 20 != 0) return;
+            boolean injured = zombie.getHealth() < zombie.getMaxHealth();
+            boolean curing = zombie.entityTags().stream().anyMatch(tag -> tag.startsWith("mca_piglin_cure:"));
+            if (!injured && !curing) return;
+
+            var villages = com.ancientkira.mca.server.world.data.VillageManager.get(world).findVillages(v -> v.isWithinBorder(zombie.blockPosition(), 128));
+            Optional<BlockPos> bed = villages.flatMap(v -> v.getBuildingsOfType("infirmary"))
+                    .flatMap(building -> building.getBlockPosStream())
+                    .filter(pos -> world.hasChunkAt(pos))
+                    .filter(pos -> BedCompatibility.isBed(world.getBlockState(pos))
+                            && world.getBlockState(pos).getValue(BedBlock.PART) == BedPart.HEAD
+                            && !world.getBlockState(pos).getValue(BedBlock.OCCUPIED))
+                    .filter(pos -> world.getFluidState(pos).isEmpty()
+                            && world.getBlockState(pos.above()).getCollisionShape(world, pos.above()).isEmpty())
+                    .filter(pos -> PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
+                            && e.getKey().level() == world && e.getValue().bed.equals(pos)))
+                    .filter(pos -> ZOMBIE_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
+                            && e.getKey().level() == world && e.getValue().bed.equals(pos)))
+                    .filter(pos -> ZOMBIFIED_PIGLIN_PATIENTS.entrySet().stream().noneMatch(e -> e.getKey().isAlive()
+                            && e.getKey().level() == world && e.getValue().bed.equals(pos)))
+                    .filter(pos -> zombie.distanceToSqr(Vec3.atCenterOf(pos)) <= 128 * 128)
+                    .sorted(Comparator.comparingDouble(pos -> zombie.distanceToSqr(Vec3.atCenterOf(pos))))
+                    .filter(pos -> { var path = zombie.getNavigation().createPath(pos, 1); return path != null && path.canReach(); })
+                    .findFirst();
+            if (bed.isEmpty()) return;
+            stay = new Stay(bed.get().immutable(), world.getGameTime());
+            ZOMBIFIED_PIGLIN_PATIENTS.put(zombie, stay);
+            zombie.setTarget(null);
+        }
+        if (stay.lastTick == world.getGameTime()) return;
+        stay.lastTick = world.getGameTime();
+        if (!(BedCompatibility.isBed(world.getBlockState(stay.bed)))) {
+            dischargeZombifiedPiglin(zombie);
+            return;
+        }
+        boolean curing = zombie.entityTags().stream().anyMatch(tag -> tag.startsWith("mca_piglin_cure:"));
+        if (!curing && zombie.getHealth() >= zombie.getMaxHealth() && world.getGameTime() - stay.started > 200) {
+            dischargeZombifiedPiglin(zombie);
+            return;
+        }
+        zombie.setTarget(null);
+        zombie.setRemainingFireTicks(0);
+        if (zombie.distanceToSqr(Vec3.atCenterOf(stay.bed)) > 3.0) {
+            if (zombie.isSleeping()) zombie.stopSleeping();
+            zombie.getNavigation().moveTo(stay.bed.getX() + 0.5, stay.bed.getY(), stay.bed.getZ() + 0.5, 1.0);
+            return;
+        }
+        zombie.getNavigation().stop();
+        zombie.setDeltaMovement(0, zombie.getDeltaMovement().y, 0);
+        if (!zombie.isSleeping()) {
+            zombie.teleportTo(stay.bed.getX() + 0.5, stay.bed.getY() + 0.5625, stay.bed.getZ() + 0.5);
+            zombie.startSleeping(stay.bed);
+        }
+        if (zombie.tickCount % 40 == 0 && zombie.getHealth() < zombie.getMaxHealth()) {
+            zombie.heal(1.0F);
+        }
+    }
+    public static void dischargeZombifiedPiglin(net.minecraft.world.entity.monster.zombie.ZombifiedPiglin zombie) {
+        ZOMBIFIED_PIGLIN_PATIENTS.remove(zombie);
         if (zombie.isSleeping()) zombie.stopSleeping();
         zombie.getNavigation().stop();
     }

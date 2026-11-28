@@ -1,0 +1,17 @@
+name: MCA-Lite
+version: '1.0.0'
+main: com.ancientkira.mcarem.server.MCAremServerPlugin
+api-version: '1.21'
+prefix: MCA Lite
+authors: [AncientKira]
+softdepend: [Geyser-Spigot, floodgate]
+description: MCA Lite - Server-only Paper port of Minecraft Comes Alive Remastered with Geyser & Floodgate support
+commands:
+  mca:
+    description: Open MCA Lite blueprint, family tree, whistle, revival, or villager controls
+    usage: /<command> [blueprint|policies|editor|family|whistle|items|revive|rank|reload]
+    aliases: [mcalite, mcarem]
+permissions:
+  mcalite.cheats:
+    description: Allows bypassing village rank requirements and spawning MCA Lite items
+    default: op

@@ -93,6 +93,11 @@ abstract class MixinMoveToTargetSink {
             return false;
         }
 
+        // Check vertical difference to prevent choosing floors above or below the bed
+        if (Math.abs(mob.getY() - bedPos.getY()) > 1.25D) {
+            return false;
+        }
+
         // Mirror vanilla's on-ground node-Y calculation, then use the same resolver
         // that produced the path targets so reachability has one source of truth.
         BlockPos navigationPos = BlockPos.containing(mob.getX(), mob.getY() + 0.5D, mob.getZ());
@@ -101,7 +106,10 @@ abstract class MixinMoveToTargetSink {
                 continue;
             }
 
-            return navigationPos.equals(mca$resolveBedApproachPathTarget(mob, approach));
+            BlockPos resolved = mca$resolveBedApproachPathTarget(mob, approach);
+            if (resolved != null && Math.abs(resolved.getY() - bedPos.getY()) <= 1 && navigationPos.equals(resolved)) {
+                return true;
+            }
         }
         return false;
     }
@@ -167,7 +175,7 @@ abstract class MixinMoveToTargetSink {
             standPosition = mca$findSafeBedApproachPosition(mob, approach.above());
         }
 
-        if (standPosition == null) {
+        if (standPosition == null || Math.abs(standPosition.y - approach.getY()) > 1.25D) {
             return null;
         }
 
@@ -188,7 +196,7 @@ abstract class MixinMoveToTargetSink {
         Vec3 standPosition = DismountHelper.findSafeDismountLocation(
                 mob.getType(), mob.level(), approach, true
         );
-        if (standPosition == null) {
+        if (standPosition == null || Math.abs(standPosition.y - approach.getY()) > 1.25D) {
             return null;
         }
 

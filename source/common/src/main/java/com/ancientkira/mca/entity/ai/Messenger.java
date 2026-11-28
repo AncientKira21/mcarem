@@ -61,20 +61,26 @@ public interface Messenger extends EntityWrapper {
     }
 
     static String familyRejection(String phrase, boolean scared) {
-        if (scared) return "family.dialogue.scared";
         return switch (phrase) {
-            case "dialogue.hug.fail" -> "family.dialogue.hug.fail";
-            case "dialogue.kiss.fail" -> "family.dialogue.kiss.fail";
-            case "dialogue.flirt.fail" -> "family.dialogue.flirt.fail";
-            default -> "family.dialogue.negative";
+            case "dialogue.hug.fail", "dialogue.kiss.fail", "dialogue.flirt.fail",
+                    "dialogue.chat.fail", "dialogue.greet.short.fail", "dialogue.greet.kind.fail",
+                    "dialogue.shake_hand.fail", "dialogue.apologize.fail", "dialogue.story.fail",
+                    "dialogue.story.exploring.fail", "dialogue.story.nether.fail",
+                    "dialogue.story.enderdragon.fail", "dialogue.story.wither.fail",
+                    "dialogue.joke.creative.failed", "dialogue.joke.animal.failed",
+                    "dialogue.joke.monster.failed" -> "family." + phrase;
+            case "dialogue.kiss.slap" -> "family.dialogue.kiss.fail";
+            case "dialogue.flirt.slap" -> "family.dialogue.flirt.fail";
+            case "dialogue.busy", "dialogue.goaway" -> scared ? "family.dialogue.scared" : "family.dialogue.negative";
+            default -> phrase;
         };
     }
 
     default MutableComponent getTranslatable(Player target, String phraseId, Object... params) {
-        if (asEntity() instanceof VillagerEntityMCA person
-                && person.getRelationships().getFamilyEntry().isFamilyMember(target.getUUID())
-                && phraseId.startsWith("dialogue.")
-                && (phraseId.contains(".fail") || phraseId.equals("dialogue.busy") || phraseId.equals("dialogue.goaway"))) {
+        if ((phraseId.contains(".fail") || phraseId.endsWith(".slap")
+                || phraseId.equals("dialogue.busy") || phraseId.equals("dialogue.goaway"))
+                && asEntity() instanceof VillagerEntityMCA person && target instanceof ServerPlayer player
+                && (Relationship.IS_ROMANTIC_PARTNER.test(person, player) || Relationship.IS_FAMILY.test(person, player))) {
             phraseId = familyRejection(phraseId, person.isTooBusyToTalk());
         }
         String genderString = "";
@@ -117,6 +123,9 @@ public interface Messenger extends EntityWrapper {
     }
 
     default void sendChatToAllAround(MutableComponent phrase) {
+        if (asEntity() instanceof VillagerEntityMCA person) {
+            com.ancientkira.mca.entity.ai.chatAI.NearbySpeech.record(person, phrase);
+        }
         for (Player player : asEntity().level().getEntitiesOfClass(Player.class, asEntity().getBoundingBox().inflate(20))) {
             float dist = player.distanceTo(asEntity());
             sendChatMessage(phrase.withStyle(dist < 10 ? ChatFormatting.WHITE : ChatFormatting.GRAY), player);

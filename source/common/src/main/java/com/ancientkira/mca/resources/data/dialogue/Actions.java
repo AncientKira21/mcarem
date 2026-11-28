@@ -90,11 +90,13 @@ public class Actions {
     private final List<Action> actions;
     private final boolean positive;
     private final boolean negative;
+    private final List<Action> penalties;
 
-    public Actions(List<Action> actions, boolean positive, boolean negative) {
+    private Actions(List<Action> actions, boolean positive, boolean negative, List<Action> penalties) {
         this.actions = actions;
         this.positive = positive;
         this.negative = negative;
+        this.penalties = penalties;
     }
 
     public static <T> void register(String name, BiFunction<JsonElement, String, T> jsonParser, Factory<T> predicate) {
@@ -105,6 +107,7 @@ public class Actions {
         List<Action> actions = new LinkedList<>();
         boolean positive = false;
         boolean negative = false;
+        List<Action> penalties = new LinkedList<>();
 
         for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
             if (TYPES.containsKey(entry.getKey())) {
@@ -116,6 +119,10 @@ public class Actions {
                 }
                 if (entry.getKey().equals("negative")) {
                     negative = true;
+                    penalties.add(parsed);
+                }
+                if (entry.getKey().equals("command") && entry.getValue().getAsString().equals("slap")) {
+                    penalties.add(parsed);
                 }
             } else {
                 MCA.LOGGER.info("Unknown dialogue action {}", entry.getKey());
@@ -127,12 +134,12 @@ public class Actions {
             actions.add(parsed);
         }
 
-        return new Actions(actions, positive, negative);
+        return new Actions(actions, positive, negative, penalties);
     }
 
-    public void trigger(VillagerEntityMCA villager, ServerPlayer player) {
+    public void trigger(VillagerEntityMCA villager, ServerPlayer player, boolean applyPenalty) {
         for (Action c : actions) {
-            c.trigger(villager, player);
+            if (applyPenalty || !penalties.contains(c)) c.trigger(villager, player);
         }
     }
 

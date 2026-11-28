@@ -17,6 +17,12 @@ public class VillagerEditorItem extends TooltippedItem {
 
     @Override
     public InteractionResult interactLivingEntity(ItemStack stack, Player player, LivingEntity entity, InteractionHand hand) {
+        if (com.ancientkira.mca.server.NativeSocial.supportsEditor(entity)) {
+            if (player instanceof ServerPlayer serverPlayer) {
+                Network.sendToPlayer(new OpenGuiRequest(OpenGuiRequest.Type.NATIVE_VILLAGER_EDITOR, entity), serverPlayer);
+            }
+            return InteractionResult.SUCCESS_SERVER;
+        }
         if (!(entity instanceof VillagerLike<?> villager)) {
             return InteractionResult.PASS;
         }

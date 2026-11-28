@@ -169,12 +169,12 @@ public class PlayerEntityExtendedModel<T extends LivingEntity> extends PlayerMod
         breastsWear.visible = state.showJacket;
 
         if (state instanceof VillagerStateHolder holder) {
+            if (receivesDeferredAnimationPose && holder.mca$getHumanoidModelPose() != null) {
+                holder.mca$getHumanoidModelPose().applyTo(this);
+            }
             var visuals = holder.mca$getVisuals();
             if (visuals != null) {
                 applyVillagerDimensions(visuals);
-            }
-            if (receivesDeferredAnimationPose && holder.mca$getHumanoidModelPose() != null) {
-                holder.mca$getHumanoidModelPose().applyTo(this);
             }
         }
         syncWearParts();

@@ -41,6 +41,10 @@
           "applyFatigue": true,
           "conditions": [
             {
+              "chance": -100,
+              "constraints": "spouse"
+            },
+            {
               "chance": 5,
               "personality": "odd"
             },
@@ -51,6 +55,28 @@
           ],
           "actions": {
             "next": "hug.fail",
+            "negative": 3
+          }
+        },
+        {
+          "baseChance": 3,
+          "applyFatigue": true,
+          "conditions": [
+            {
+              "chance": -100,
+              "constraints": "!spouse"
+            },
+            {
+              "chance": 5,
+              "personality": "odd"
+            },
+            {
+              "chance": 5,
+              "hearts_max": 0
+            }
+          ],
+          "actions": {
+            "next": "hug.spouse_fail",
             "negative": 3
           }
         }

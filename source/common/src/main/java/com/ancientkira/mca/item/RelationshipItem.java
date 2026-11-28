@@ -33,6 +33,9 @@ public abstract class RelationshipItem extends TooltippedItem implements Special
             response = "interaction.relationship.fail.engaged";
         } else if (playerData.isMarried()) {
             response = "interaction.relationship.fail.playermarried";
+            villager.sendChatMessage(player, response);
+            com.ancientkira.mca.server.BabyTragedy.onPolygamyAttempt(player, villager);
+            return InteractionResult.FAIL;
         } else if (memory.getHearts() < getHeartsRequired()) {
             response = "interaction.relationship.fail.lowhearts";
         } else if (!villager.canBeAttractedTo(playerData)) {

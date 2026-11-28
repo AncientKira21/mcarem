@@ -135,9 +135,11 @@ public final class ChatAIContext {
         RelationModule.apply(facts, villager, player);
         VillageModule.apply(facts, villager, player);
         EnvironmentModule.apply(facts, villager, player);
+        PerceptionModule.apply(facts, villager, player);
         PlayerModule.apply(facts, villager, player);
         return String.join("\n", facts).replace("$villager", villager.getName().getString())
-                .replace("$player", Messenger.getName(player));
+                .replace("$player", Messenger.getName(player))
+                + VillageFamilyModule.currentFacts(villager) + NearbySpeech.heardBy(villager);
     }
 
     public static boolean canEdit(ServerPlayer player) {

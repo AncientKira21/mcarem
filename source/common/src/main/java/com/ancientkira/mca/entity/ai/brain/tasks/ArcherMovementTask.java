@@ -96,6 +96,17 @@ public class ArcherMovementTask<E extends VillagerEntityMCA> extends Behavior<E>
             return;
         }
 
+        // Guards must close the gap when a hostile is shooting from the water.
+        // Their ordinary ranged spacing can leave them parked safely on shore while
+        // the target keeps attacking, so pursue until both are in the water.
+        if (target.isInWater() && !entity.isInWater()
+                && com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.combatWaterPursuit(entity)) {
+            trackTarget(entity, target);
+            entity.getArcherMoveControl().setEmergencyFleeing(false);
+            approach(entity, target);
+            return;
+        }
+
         if (entity.isInWater() && target.isInWater()) {
             trackTarget(entity, target);
             entity.getArcherMoveControl().setEmergencyFleeing(false);

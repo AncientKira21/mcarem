@@ -17,6 +17,16 @@ import java.util.List;
 /** Classifying per entity keeps ordinary MCA villagers out of the vanilla raider tag. */
 @Mixin(BellBlockEntity.class)
 public abstract class MixinBellBlockEntity {
+    @Inject(method = "onHit", at = @At("TAIL"))
+    private void mca$alertVillage(net.minecraft.core.Direction direction,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
+        BellBlockEntity bell = (BellBlockEntity)(Object)this;
+        if (bell.getLevel() instanceof net.minecraft.server.level.ServerLevel world) {
+            com.ancientkira.mca.server.VillageAlarm.ring(world, bell.getBlockPos());
+        }
+    }
+
+
     @Unique private static boolean mca$raider(LivingEntity entity) {
         return entity instanceof VillagerEntityMCA person && ProfessionsMCA.isRaider(person.getProfession())
                 || entity instanceof IronGolem golem && GolemAllies.raider(golem);

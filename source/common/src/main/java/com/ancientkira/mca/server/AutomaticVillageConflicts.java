@@ -53,7 +53,7 @@ public final class AutomaticVillageConflicts extends SavedData {
         raidRetryAfter.remove(village);
         if (raids.remove(village) != null) setDirty();
     }
-    public static boolean preventsAutomaticConflict(Rank rank) { return rank == Rank.MAYOR; }
+    public static boolean preventsAutomaticConflict(Rank rank) { return rank.isAtLeast(Rank.MAYOR); }
     private boolean hasMayor(Village village) {
         return world.players().stream().anyMatch(player -> preventsAutomaticConflict(Tasks.getRank(village, player)));
     }
@@ -118,15 +118,17 @@ public final class AutomaticVillageConflicts extends SavedData {
             }
         }
         Config config = Config.getInstance();
-        for (var village : manager.findVillages(v -> v.getPopulation() >= 3).toList()) {
-            if (!decisions.containsKey(village.getId())) { decisions.put(village.getId(), now + DAY); setDirty(); }
+        double difficultyScale = world.getDifficulty() == Difficulty.EASY ? 0.5 : 1.0;
+        for (var village : manager.findVillages(v -> v.getPopulation() >= 6).toList()) {
+            if (!decisions.containsKey(village.getId())) { decisions.put(village.getId(), now + 3 * DAY); setDirty(); }
             if (now < decisions.get(village.getId())) continue;
             var recipients = audience(village);
             if (recipients.isEmpty() || hasMayor(village) || raids.containsKey(village.getId())
                     || VillageWarfare.get(world).isBusy(village.getId()) || diplomacy.hasPending(village.getId())) continue;
             decisions.put(village.getId(), now + DAY); setDirty();
-            if (config.enableAutomaticVillageWars && hasDefenders(village) && world.getRandom().nextDouble() < config.automaticVillageWarChancePerDay) {
-                var opponents = manager.findVillages(other -> other != village && other.getPopulation() >= 3 && hasDefenders(other)
+            if (config.enableAutomaticVillageWars && world.getDifficulty() != Difficulty.PEACEFUL
+                    && hasDefenders(village) && world.getRandom().nextDouble() < config.automaticVillageWarChancePerDay * difficultyScale) {
+                var opponents = manager.findVillages(other -> other != village && other.getPopulation() >= 6 && hasDefenders(other)
                         && !raids.containsKey(other.getId()) && !VillageWarfare.get(world).isBusy(other.getId())
                         && !diplomacy.hasPending(other.getId())
                         && !VillageWarfare.get(world).isFriendly(village.getId(), other.getId())
@@ -134,7 +136,7 @@ public final class AutomaticVillageConflicts extends SavedData {
                 if (!opponents.isEmpty()) {
                     Village other = opponents.get(world.getRandom().nextInt(opponents.size()));
                     if (diplomacy.requestWar(village, other)) {
-                        decisions.put(village.getId(), now + 3 * DAY); decisions.put(other.getId(), now + 3 * DAY);
+                        decisions.put(village.getId(), now + 7 * DAY); decisions.put(other.getId(), now + 7 * DAY);
                         continue;
                     }
                 }
@@ -142,8 +144,8 @@ public final class AutomaticVillageConflicts extends SavedData {
             if (config.enableAutomaticVillageRaids && world.getDifficulty() != Difficulty.PEACEFUL
                     && world.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.RAIDS)
                     && world.getRaids().getNearbyRaid(center(village), 128 * 128) == null
-                    && world.getRandom().nextDouble() < config.automaticVillageRaidChancePerDay) {
-                raids.put(village.getId(), now + 600); decisions.put(village.getId(), now + 3 * DAY);
+                    && world.getRandom().nextDouble() < config.automaticVillageRaidChancePerDay * difficultyScale) {
+                raids.put(village.getId(), now + 600); decisions.put(village.getId(), now + 7 * DAY);
                 var trigger = recipients.stream().filter(player -> village.getBuildings().values().stream().anyMatch(building ->
                         building.getSourceBlock().distSqr(player.blockPosition()) <= 96 * 96)).findFirst().orElse(null);
                 if (trigger != null) {

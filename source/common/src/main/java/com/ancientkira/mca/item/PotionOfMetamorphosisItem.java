@@ -42,7 +42,8 @@ public class PotionOfMetamorphosisItem extends TooltippedItem {
             common(serverPlayer);
 
             // also update players
-            serverPlayer.level().players().forEach(p -> Network.sendToPlayer(new PlayerDataMessage(player.getUUID(), villagerData), p));
+            CompoundTag normalized = data.getEntityData();
+            serverPlayer.level().players().forEach(p -> Network.sendToPlayer(new PlayerDataMessage(player.getUUID(), normalized), p));
 
             // remove item
             ItemStack stack = player.getItemInHand(hand);

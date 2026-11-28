@@ -60,6 +60,14 @@ public final class Workspace {
         this.untinted=meta.isUntinted();
     }
 
+    public void replaceImage(NativeImage newImage) {
+        saveSnapshot(true);
+        currentImage.copyFrom(newImage);
+        dirty = true;
+        dirtySinceSnapshot = true;
+        backendTexture.upload();
+    }
+
     public SkinListEntry toListEntry() {
         if (skinType == SkinLibraryScreen.SkinType.CLOTHING) {
             return new Clothing("immersive_library:" + contentid, profession, temperature, false, gender);

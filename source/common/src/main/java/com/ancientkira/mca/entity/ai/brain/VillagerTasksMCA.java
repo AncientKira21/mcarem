@@ -12,6 +12,7 @@ import com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA;
 import com.ancientkira.mca.entity.ai.SchedulesMCA;
 import com.ancientkira.mca.entity.ai.SensorsMCA;
 import com.ancientkira.mca.entity.ai.RangedWeaponHelper;
+import com.ancientkira.mca.server.FamilyDefense;
 import com.ancientkira.mca.entity.ai.brain.sensor.GuardEnemiesSensor;
 import com.ancientkira.mca.entity.ai.brain.tasks.*;
 import com.ancientkira.mca.entity.ai.brain.tasks.chore.ChoppingTask;
@@ -85,6 +86,7 @@ public class VillagerTasksMCA {
             MemoryModuleTypeMCA.PLAYER_FOLLOWING,
             MemoryModuleTypeMCA.STAYING,
             MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY,
+            MemoryModuleTypeMCA.FAMILY_DEFENSE_TARGET,
             MemoryModuleTypeMCA.WEARS_ARMOR,
             MemoryModuleTypeMCA.SMALL_BOUNTY,
             MemoryModuleTypeMCA.HIT_BY_PLAYER,
@@ -173,7 +175,9 @@ public class VillagerTasksMCA {
             brain.addActivity(
                     Activity.WORK,
                     VillagerTasksMCA.getWorkPackage(profession, 0.5F),
-                    ImmutableSet.of(Pair.of(MemoryModuleType.JOB_SITE, MemoryStatus.VALUE_PRESENT)),
+                    profession == BuiltInRegistries.VILLAGER_PROFESSION.getValueOrThrow(VillagerProfession.FARMER)
+                            ? ImmutableSet.of()
+                            : ImmutableSet.of(Pair.of(MemoryModuleType.JOB_SITE, MemoryStatus.VALUE_PRESENT)),
                     ImmutableSet.of()
             );
             brain.addActivity(Activity.CORE, VillagerTasksMCA.getSelfDefencePackage(), ImmutableSet.of(), ImmutableSet.of());
@@ -240,6 +244,9 @@ public class VillagerTasksMCA {
                 Pair.of(0, new ConditionalTask<>(new LookAtTargetSink(45, 90), villager -> !isInDanger(villager))),
                 Pair.of(0, new ConditionalTask<>(WakeUp.create(), (VillagerEntityMCA v) -> !com.ancientkira.mca.server.InfirmaryCare.isPatient(v))),
                 Pair.of(0, new DeliverMessageTask()),
+                Pair.of(0, new RepairGolemTask()),
+                Pair.of(95, new FarmMilkTask()),
+                Pair.of(95, new ProtectPiglinTask()),
                 Pair.of(1, new WanderOrTeleportToTargetTask()),
                 Pair.of(3, new InteractTask(speedModifier)),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.HOME), MemoryModuleType.HOME, false, Optional.of((byte) 14), (villager) -> {
@@ -247,13 +254,15 @@ public class VillagerTasksMCA {
                     villager.getResidency().seekHome();
                 }, (entity, pos) -> {
                     if (com.ancientkira.mca.server.world.data.PlayerBedClaims.reserved((ServerLevel) entity.level(), pos)) return false;
+                    if (com.ancientkira.mca.server.world.data.PlayerBedClaims.isBedOwnedByOther((ServerLevel) entity.level(), pos, entity.getUUID())) return false;
                     // verify that this bed is not blocked
                     VillageManager manager = VillageManager.get((ServerLevel) entity.level());
                     if (entity.requiresHome()) {
-                        return manager.findNearestVillage(entity).filter(v -> !v.isPositionValidBed(pos)).isEmpty();
+                        return manager.findNearestVillage(entity).filter(v -> {
+                            return v.getBuildingAt(pos).filter(b -> b.getBuildingType().noBeds() || "inn".equals(b.getBuildingType().name()) || "infirmary".equals(b.getBuildingType().name()) || "prison".equals(b.getBuildingType().name())).isPresent();
+                        }).isEmpty();
                     } else {
-                        //villagers without the need of a home may only settle in inns
-                        return manager.findNearestVillage(entity).filter(v -> v.getBuildingAt(pos).filter(b -> b.getBuildingType().name().equals("inn")).isPresent()).isPresent();
+                        return false;
                     }
                 }))
         );
@@ -270,10 +279,11 @@ public class VillagerTasksMCA {
                     villager.getResidency().seekHome();
                 }, (entity, pos) -> {
                     if (com.ancientkira.mca.server.world.data.PlayerBedClaims.reserved((ServerLevel) entity.level(), pos)) return false;
+                    if (com.ancientkira.mca.server.world.data.PlayerBedClaims.isBedOwnedByOther((ServerLevel) entity.level(), pos, entity.getUUID())) return false;
                     // verify that this bed is not blocked
                     VillageManager manager = VillageManager.get((ServerLevel) entity.level());
                     return manager.findNearestVillage(entity).filter(v -> {
-                        return v.getBuildingAt(pos).filter(b -> b.getBuildingType().noBeds()).isPresent();
+                        return v.getBuildingAt(pos).filter(b -> b.getBuildingType().noBeds() || "inn".equals(b.getBuildingType().name()) || "infirmary".equals(b.getBuildingType().name()) || "prison".equals(b.getBuildingType().name())).isPresent();
                     }).isEmpty();
                 })),
                 Pair.of(10, new ExtendedFindPointOfInterestTask(registryEntry -> registryEntry.is(PoiTypes.MEETING), MemoryModuleType.MEETING_POINT, true, Optional.of((byte) 14), (villager) -> {
@@ -311,10 +321,12 @@ public class VillagerTasksMCA {
         return ImmutableList.of(
                 Pair.of(0, new ConditionalTask<>(new VillagerPanicTrigger(), (VillagerEntityMCA v) -> !ProfessionsMCA.isRaider(v.getProfession())
                         && !com.ancientkira.mca.server.CaptiveRescue.isHelping(v)
-                        && !com.ancientkira.mca.server.ClericAid.isHelping(v))),
+                        && !com.ancientkira.mca.server.ClericAid.isHelping(v)
+                        && FamilyDefense.target(v).isEmpty())),
                 Pair.of(1, new EquipmentTask(VillagerTasksMCA::isInDanger, v -> EquipmentSet.NAKED)),
                 Pair.of(2, new ExtendedCrossbowAttackTask<VillagerEntityMCA, VillagerEntityMCA>()),
-                Pair.of(3, new ExtendedMeleeAttackTask(15, MemoryModuleType.NEAREST_HOSTILE))
+                Pair.of(3, new ExtendedMeleeAttackTask(15, MemoryModuleType.NEAREST_HOSTILE)),
+                Pair.of(109, new FamilyDefenseTask())
         );
     }
 
@@ -352,7 +364,8 @@ public class VillagerTasksMCA {
                 Pair.of(5, new BowTask<>(20, 15)),
                 Pair.of(7, new ConditionalTask<>(
                         SetWalkTargetFromAttackTargetIfTargetOutOfReach.create(0.75F),
-                        (VillagerEntityMCA v) -> !hasMovementOrder(v) && !VillagerTasksMCA.isHoldingRangedWeapon(v) && !ProfessionsMCA.isSpellcaster(v.getProfession())
+                        (VillagerEntityMCA v) -> (!hasMovementOrder(v) || FamilyDefense.target(v).isPresent())
+                                && !isHoldingRangedWeapon(v) && !ProfessionsMCA.isSpellcaster(v.getProfession())
                 )),
                 Pair.of(8, new ConditionalTask<>(
                         new ExtendedMeleeAttackTask(20),
@@ -400,6 +413,8 @@ public class VillagerTasksMCA {
         } else if (guardTooHurt(villager)) {
             return Optional.empty();
         } else {
+            Optional<LivingEntity> familyThreat = FamilyDefense.target(villager);
+            if (familyThreat.isPresent()) return familyThreat;
             Optional<LivingEntity> current = villager.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET);
             Optional<LivingEntity> primary = villager.getBrain().getMemoryInternal(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY)
                     .filter(target -> shouldRespondToGuardEnemy(villager, target));
@@ -431,6 +446,7 @@ public class VillagerTasksMCA {
 
     public static boolean canPursueFromVillage(VillagerEntityMCA villager, LivingEntity target) {
         if (villager.getProfession()!=ProfessionsMCA.GUARD && villager.getProfession()!=ProfessionsMCA.ARCHER) return true;
+        if (FamilyDefense.target(villager).filter(target::equals).isPresent()) return true;
         if (hasMovementOrder(villager))
             return GuardEnemiesSensor.isGuardEnemy(target, villager)
                     && villager.distanceToSqr(target) <= (isHoldingRangedWeapon(villager) ? 15.0 * 15.0 : 4.0 * 4.0);
@@ -504,12 +520,21 @@ public class VillagerTasksMCA {
     }
 
     public static boolean isInDanger(VillagerEntityMCA villager) {
-        return villager.getVillagerBrain().isPanicking()
-               || villager.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).isPresent()
-               || villager.getBrain().getMemoryInternal(MemoryModuleType.NEAREST_HOSTILE).isPresent()
-               || villager.getBrain().getMemoryInternal(MemoryModuleType.HURT_BY).isPresent()
-               || villager.getBrain().getMemoryInternal(MemoryModuleType.HURT_BY_ENTITY).isPresent()
-               || (villager.getLastHurtByMob() != null && villager.getLastHurtByMob().isAlive() && villager.tickCount - villager.getLastHurtByMobTimestamp() <= 200);
+        return villager.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET)
+                    .filter(target -> isNearbyLivingThreat(villager, target, 32)).isPresent()
+               || villager.getBrain().getMemoryInternal(MemoryModuleType.NEAREST_HOSTILE)
+                    .filter(target -> isNearbyLivingThreat(villager, target, 24)).isPresent()
+               || villager.getBrain().getMemoryInternal(MemoryModuleType.HURT_BY_ENTITY)
+                    .filter(target -> isNearbyLivingThreat(villager, target, 24)).isPresent()
+               || (villager.getLastHurtByMob() != null
+                    && isNearbyLivingThreat(villager, villager.getLastHurtByMob(), 24)
+                    && villager.tickCount - villager.getLastHurtByMobTimestamp() <= 200)
+               || villager.getBrain().hasMemoryValue(MemoryModuleType.HURT_BY);
+    }
+
+    private static boolean isNearbyLivingThreat(VillagerEntityMCA villager, LivingEntity target, double range) {
+        return target.isAlive() && !target.isRemoved() && target.level() == villager.level()
+                && villager.distanceToSqr(target) <= range * range;
     }
 
     private static Activity getActivity(VillagerEntityMCA villager) {
@@ -582,12 +607,18 @@ public class VillagerTasksMCA {
             }
             return tasks.build();
         }
-        if (profession == BuiltInRegistries.VILLAGER_PROFESSION.getValueOrThrow(VillagerProfession.FARMER)) {
-            tasks.add(Pair.of(0, new com.ancientkira.mca.entity.ai.brain.tasks.FarmerWorkTask()));
-        }
+        boolean farmer = profession == BuiltInRegistries.VILLAGER_PROFESSION.getValueOrThrow(VillagerProfession.FARMER);
+        FarmerWorkTask cropWork = farmer ? new FarmerWorkTask() : null;
+        if (cropWork != null) tasks.add(Pair.of(0, cropWork));
         for (Pair<Integer, ? extends BehaviorControl<? super Villager>> task : VillagerGoalPackages.getWorkPackage(
                 BuiltInRegistries.VILLAGER_PROFESSION.wrapAsHolder(profession), speedModifier)) {
-            tasks.add(Pair.of(task.getFirst(), task.getSecond()));
+            int priority = task.getFirst();
+            // Vanilla work routines at these priorities can replace the route to the field.
+            if (cropWork != null) {
+                tasks.add(Pair.of(priority, new ConditionalTask<VillagerEntityMCA>(task.getSecond(), v -> !cropWork.isTendingCrops())));
+            } else {
+                tasks.add(task);
+            }
         }
         return tasks.build();
     }
@@ -674,6 +705,7 @@ public class VillagerTasksMCA {
         return ImmutableList.of(
                 Pair.of(1, new EnterFavoredBuildingTask(0.5f)),
                 Pair.of(2, new com.ancientkira.mca.entity.ai.brain.tasks.StayWithFamilyTask(speedModifier)),
+                Pair.of(3, new HotTubTask()),
                 Pair.of(3, new RunOne<>(ImmutableList.of(
                         Pair.of(InteractWith.of(EntitiesMCA.PERSON, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 4),
                         Pair.of(InteractWith.of(EntityType.CAT, 8, MemoryModuleType.INTERACTION_TARGET, speedModifier, 2), 1),

@@ -76,8 +76,12 @@ public record ReportBuildingMessage(Action action, String data) implements Handl
                     if(village==null||village.getId()!=Integer.parseInt(fields[0]))return;
                     if(!canEditPolicy(player,village,fields[1]))return;
                     village.setPolicy(fields[1],Boolean.parseBoolean(fields[2]));
+                    GetVillageRequest.sendResponse(player);
                 }
-                case AUTO_SCAN -> villages.findNearestVillage(player).ifPresent(Village::toggleAutoScan);
+                case AUTO_SCAN -> villages.findNearestVillage(player).ifPresent(v -> {
+                    v.toggleAutoScan();
+                    GetVillageRequest.sendResponse(player);
+                });
                 case FULL_SCAN -> {
                     Village village = villages.findNearestVillage(player).orElse(null);
                     if (village == null) {
@@ -117,10 +121,10 @@ public record ReportBuildingMessage(Action action, String data) implements Handl
     }
 
     private static boolean canEditPolicy(ServerPlayer player,Village village,String key){
-        if(!java.util.Set.of("beds","graves","taxes","guards","clutches").contains(key))return false;
+        if(!java.util.Set.of("beds","graves","taxes","guards","clutches","horses","pardons").contains(key))return false;
         boolean privileged=com.ancientkira.mca.util.McaPermissions.cheats(player);
         if (key.equals("graves") || key.equals("taxes")) return privileged && player.isCreative();
-        return privileged || (key.equals("beds")||key.equals("guards")||key.equals("clutches")) && com.ancientkira.mca.resources.Tasks.getRank(village,player)
+        return privileged || (key.equals("beds")||key.equals("guards")||key.equals("clutches")||key.equals("horses")||key.equals("pardons")) && com.ancientkira.mca.resources.Tasks.getRank(village,player)
                 .isAtLeast(com.ancientkira.mca.resources.Rank.MAYOR);
     }
 

@@ -1,0 +1,7 @@
+name: MCA-Lite
+version: '${version}'
+main: com.ancientkira.mcarem.server.MCAremServerPlugin
+api-version: '1.21'
+prefix: MCA Lite
+authors: [AncientKira]
+description: MCA Lite - Server-only Paper port of Minecraft Comes Alive Remastered with all core MCA features

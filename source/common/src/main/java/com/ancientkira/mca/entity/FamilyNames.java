@@ -20,7 +20,9 @@ public final class FamilyNames {
         }
         if (person.level() instanceof net.minecraft.server.level.ServerLevel level) {
             var node = com.ancientkira.mca.server.world.data.FamilyTree.get(level).getOrEmpty(person.getUUID());
-            if (node.isPresent() && node.get().getName().equals(full)) return new NameParts(node.get().getFirstName(), node.get().getSurname());
+            if (node.isPresent() && (node.get().getName().equals(full)
+                    || person instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin
+                    && com.ancientkira.mca.server.OverworldPiglins.resident(piglin))) return new NameParts(node.get().getFirstName(), node.get().getSurname());
         }
         return NameParts.resolve(full, "", "");
     }
@@ -33,6 +35,12 @@ public final class FamilyNames {
     }
     public static String firstName(Entity person) { return parts(person).first(); }
     public static String lastName(Entity person) { return surnameDisabled(person) ? " " : parts(person).last(); }
+    public static String initialName(Entity person) {
+        if (surnameDisabled(person)) return firstName(person);
+        String last = lastName(person).strip();
+        if (last.isEmpty()) return firstName(person);
+        return firstName(person) + " " + last.charAt(0) + ".";
+    }
     public static boolean surnameDisabled(Entity person) {
         if (person instanceof VillagerLike<?> v) return v.getTrackedValue(VillagerLike.SURNAME_DISABLED);
         if (person.level() instanceof net.minecraft.server.level.ServerLevel level)
@@ -44,6 +52,12 @@ public final class FamilyNames {
     public static String firstName(String full) {
         String name = full == null ? "" : full.strip();
         int split = name.indexOf(' '); return split < 0 ? name : name.substring(0, split);
+    }
+    public static String initialName(String full) {
+        String first = firstName(full);
+        String last = lastName(full).strip();
+        if (last.isEmpty()) return first;
+        return first + " " + last.charAt(0) + ".";
     }
     public static boolean matchesName(String full, String query, boolean ignoreCase) {
         if (full == null || query == null) return false;
@@ -74,6 +88,12 @@ public final class FamilyNames {
         setParts(person, first, surname);
         person.setCustomName(Component.literal(full));
         EntityRelationship.of(person).ifPresent(r -> r.getFamilyEntry().setNameParts(first, surname));
+        if (person instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin
+                && com.ancientkira.mca.server.OverworldPiglins.resident(piglin)
+                && piglin.level() instanceof net.minecraft.server.level.ServerLevel level) {
+            com.ancientkira.mca.server.world.data.FamilyTree.get(level).getOrCreate(piglin).setNameParts(first, surname);
+            com.ancientkira.mca.server.NativeSocial.name(piglin);
+        }
         if (person instanceof net.minecraft.server.level.ServerPlayer player) {
             var data = PlayerSaveData.get(player);
             var saved = data.getEntityData().copy();

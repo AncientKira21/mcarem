@@ -131,9 +131,16 @@ public class GuardEnemiesSensor extends NearestLivingEntitySensor<LivingEntity> 
     }
 
     private static int getPriority(LivingEntity entity, LivingEntity guard, LivingEntity followedPlayer) {
+        if (com.ancientkira.mca.server.VillagerMounts.isTamedJockeyMount(entity)) return -1;
+        if (guard != null && entity == guard.getVehicle()) return -1;
+        if (entity.isVehicle() && entity.getPassengers().stream()
+                .anyMatch(p -> p instanceof VillagerEntityMCA || p instanceof net.minecraft.world.entity.player.Player)) {
+            return -1;
+        }
         if (guard instanceof VillagerEntityMCA relative && com.ancientkira.mca.server.RaiderSocial.isFamily(relative, entity)) return -1;
-        if (entity.isSleeping() && (entity instanceof net.minecraft.world.entity.monster.zombie.Zombie || entity instanceof ZombieVillagerEntityMCA)) return -1;
+        if (entity.isSleeping() && (entity instanceof net.minecraft.world.entity.monster.zombie.Zombie || entity instanceof ZombieVillagerEntityMCA || entity instanceof net.minecraft.world.entity.monster.zombie.ZombifiedPiglin)) return -1;
         if (entity instanceof ZombieVillagerEntityMCA z && com.ancientkira.mca.server.InfirmaryCare.isZombiePatient(z)) return -1;
+        if (entity instanceof net.minecraft.world.entity.monster.zombie.ZombifiedPiglin zp && com.ancientkira.mca.server.InfirmaryCare.isZombifiedPiglinPatient(zp)) return -1;
         if (guard instanceof VillagerEntityMCA person && !com.ancientkira.mca.entity.ai.GuardPerception.canLocate(person,entity)) return -1;
         if (com.ancientkira.mca.server.GolemPolice.prisoner(entity)) return -1;
         if (entity.getType() == EntityType.DROWNED) return 8;
@@ -146,11 +153,13 @@ public class GuardEnemiesSensor extends NearestLivingEntitySensor<LivingEntity> 
             return com.ancientkira.mca.server.NeutralMobRules.threatensVillager(entity)
                     || entity instanceof Mob neutral && (guard != null && neutral.getTarget() == guard
                         || followedPlayer != null && neutral.getTarget() == followedPlayer) ? 9 : -1;
-        } else if (entity instanceof net.minecraft.world.entity.monster.piglin.Piglin piglin) {
+        } else if (entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin) {
+            if (com.ancientkira.mca.server.OverworldPiglins.resident(piglin)) return -1;
             if (piglin.isBaby()) return -1;
             if (com.ancientkira.mca.server.NeutralMobRules.threatensVillager(piglin)
                     || guard != null && piglin.getTarget() == guard || followedPlayer != null && piglin.getTarget() == followedPlayer) return 9;
-            return guard != null && com.ancientkira.mca.server.NeutralMobRules.wearingGold(guard) ? -1 : 3;
+            return guard != null && !(piglin instanceof net.minecraft.world.entity.monster.piglin.PiglinBrute)
+                    && com.ancientkira.mca.server.NeutralMobRules.wearingGold(guard) ? -1 : 3;
         } else if (guard != null && entity instanceof Mob mob && (mob.getTarget() == guard || followedPlayer != null && mob.getTarget() == followedPlayer)) {
             //priority is irrelevant if this entity is currently an active threat
             return 9;

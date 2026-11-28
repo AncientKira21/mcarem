@@ -81,14 +81,14 @@
             }
           ],
           "actions": {
-            "next": "stay.success",
+            "next": "redeem_raider.success",
             "command": "stay_in_village"
           }
         },
         {
           "baseChance": 10,
           "actions": {
-            "next": "stay.fail"
+            "next": "redeem_raider.fail"
           }
         },
         {
@@ -100,7 +100,7 @@
             }
           ],
           "actions": {
-            "next": "stay.no_space"
+            "next": "redeem_raider.no_space"
           }
         }
       ]
@@ -138,6 +138,16 @@
       ]
     },
     {
+      "name": "shake_hand",
+      "results": [
+        {
+          "actions": {
+            "next": "shake_hand"
+          }
+        }
+      ]
+    },
+    {
       "name": "joke",
       "results": [
         {
@@ -169,7 +179,6 @@
     },
     {
       "name": "flirt",
-      "constraints": "!kids,!relative,adult",
       "results": [
         {
           "actions": {
@@ -180,7 +189,6 @@
     },
     {
       "name": "kiss",
-      "constraints": "!kids,!relative,adult",
       "results": [
         {
           "actions": {
@@ -236,7 +244,7 @@
     },
     {
       "name": "adopt",
-      "constraints": "orphan,!adult",
+      "constraints": "adopt_allowed,!adult",
       "results": [
         {
           "actions": {

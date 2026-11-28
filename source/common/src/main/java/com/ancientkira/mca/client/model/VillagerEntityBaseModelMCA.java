@@ -92,13 +92,28 @@ public class VillagerEntityBaseModelMCA extends HumanoidModel<VillagerRenderStat
         }
 
         CpaVillagerAnimations.apply(this, state);
+        // The primary model also defers its pose for skin/armor passes. Punchy must
+        // still run here so the visible base model is animated and later layers can
+        // capture the same pose.
+        com.ancientkira.mca.compat.PunchyMovesCompat.applyVillagerEmote(this, state);
         CrossbowPoseGuard.repair(this, state);
-        applyVillagerDimensions(visuals);
         if (receivesDeferredAnimationPose && state instanceof VillagerStateHolder holder && holder.mca$getHumanoidModelPose() != null) {
             holder.mca$getHumanoidModelPose().applyTo(this);
         }
+        applyVillagerDimensions(visuals);
         applyPanicPose(state);
         applyBabySitting(state);
+        if (state.mcaConsumePose != 0 && !visuals.sleeping()) {
+            var arm = state.mcaConsumeLeft ? leftArm : rightArm;
+            float chew = state.mcaConsumePose == 1 ? Mth.sin(state.ageInTicks * 1.2F) * 0.12F : 0.0F;
+            arm.xRot = -1.45F + head.xRot + chew;
+            arm.yRot = head.yRot + (state.mcaConsumeLeft ? 0.38F : -0.38F);
+            arm.zRot = 0.0F;
+            if (state.mcaConsumePose == 1) {
+                head.xRot += Mth.sin(state.ageInTicks * 1.2F) * 0.06F;
+                head.yRot += Mth.cos(state.ageInTicks * 0.6F) * 0.02F;
+            }
+        }
         if(visuals.hugging() && !visuals.sleeping()){
             rightArm.xRot=leftArm.xRot=-.95F;
             rightArm.yRot=-.65F;leftArm.yRot=.65F;

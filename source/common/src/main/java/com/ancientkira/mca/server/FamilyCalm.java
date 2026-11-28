@@ -104,8 +104,8 @@ public final class FamilyCalm {
         calmer.getLookControl().setLookAt(screamer, 30.0F, 30.0F);
         screamer.getLookControl().setLookAt(calmer, 30.0F, 30.0F);
 
-        // Step towards the screamer if not already close and calmer is not panicking
-        if (calmer.distanceToSqr(screamer) > 4.0 && !calmer.getVillagerBrain().isPanicking()) {
+        // Step towards the screamer if not already close and calmer is not panicking and has no move order
+        if (calmer.distanceToSqr(screamer) > 4.0 && !calmer.getVillagerBrain().isPanicking() && !FamilyEmotions.isOrdered(calmer)) {
             calmer.getNavigation().moveTo(screamer, 0.65);
         }
 

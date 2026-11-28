@@ -21,6 +21,9 @@ public record InteractionCloseRequest(UUID villagerUUID) implements HandleablePa
 
     @Override
     public void handleServer(ServerPlayer player) {
+        if (player.level().getEntity(villagerUUID) instanceof net.minecraft.world.entity.Mob mob) {
+            com.ancientkira.mca.server.NativeSocial.close(player, mob);
+        }
         Entity v = com.ancientkira.mca.server.NativeSocial.resolve(player,villagerUUID);
         if(v instanceof VillagerEntityMCA profile) com.ancientkira.mca.server.NativeSocial.persist(player,profile);
         if (v instanceof VillagerEntityMCA villager && villager.getInteractions().getInteractingPlayer().orElse(null) == player) {

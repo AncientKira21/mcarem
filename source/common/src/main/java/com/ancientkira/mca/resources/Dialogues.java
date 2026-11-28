@@ -138,13 +138,22 @@ public class Dialogues extends SimpleJsonResourceReloadListener<JsonElement> {
 
         Actions chosenActions = answer.getResults().get(chosen).getActions();
 
-        //send analysis (if there is a heart impact at all)
-        if (chosenActions.isNegative() || chosenActions.isPositive()) {
+        boolean applyPenalty = true;
+        if (chosenActions.isNegative() && knowsPlayerAsFamily(villager, player)) {
+            var memory = villager.getLongTermMemory();
+            String refusal = "declined." + player.getUUID() + "." + questionId + "." + answerId;
+            applyPenalty = memory.hasMemory(refusal);
+            memory.forget(refusal);
+            memory.remember(refusal, 200);
+        }
+
+        // Only show heart feedback when this result changes hearts.
+        if (chosenActions.isPositive() || chosenActions.isNegative() && applyPenalty) {
             Analysis finalAnalysis = getFinalAnalysis(analysis, answer);
             Network.sendToPlayer(new AnalysisResults(finalAnalysis), player);
         }
 
         //execute that results actions
-        chosenActions.trigger(villager, player);
+        chosenActions.trigger(villager, player, applyPenalty);
     }
 }

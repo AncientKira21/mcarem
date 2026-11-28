@@ -100,24 +100,37 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                 if (entity.isPassenger()) {
                     entity.stopRiding();
                 } else {
-                    Entity playerVehicle = player.getVehicle();
-                    if (playerVehicle != null
-                            && (com.ancientkira.mca.server.VillagerMounts.saddled(playerVehicle) || playerVehicle instanceof AbstractBoat)
-                            && canRideMount(playerVehicle)
-                            && entity.startRiding(playerVehicle, false, true)) {
+                    Entity preferred = com.ancientkira.mca.server.VillagerMounts.pickPreferredMount(entity, player);
+                    if (preferred != null && entity.startRiding(preferred, false, true)) {
                         entity.sendChatMessage(player, "interaction.ridehorse.success");
                     } else {
-                        entity.level().getEntities(player, player.getBoundingBox().inflate(10), e ->
-                                        com.ancientkira.mca.server.VillagerMounts.saddled(e) || e instanceof AbstractBoat)
-                                .stream()
-                                .filter(VillagerCommandHandler::canRideMount)
-                                .min(Comparator.comparingDouble(a -> a.distanceToSqr(entity)))
-                                .filter(mount -> entity.startRiding(mount, false, true))
-                                .ifPresentOrElse(
-                                        mount -> entity.sendChatMessage(player, "interaction.ridehorse.success"),
-                                        () -> entity.sendChatMessage(player, "interaction.ridehorse.fail.notnearby")
-                                );
+                        entity.sendChatMessage(player, "interaction.ridehorse.fail.notnearby");
                     }
+                }
+                return true;
+            }
+            case "sitcushion" -> {
+                if (ProfessionsMCA.isRaider(entity.getProfession())) {
+                    entity.sendChatMessage(Component.translatable("mca.raider.refuse_orders"), player);
+                    return true;
+                }
+                if (entity.isPassenger()) {
+                    entity.stopRiding();
+                    return true;
+                }
+                if (!hasCushionSupport()) {
+                    player.sendSystemMessage(Component.translatable("gui.button.sitcushion.missing_mod"), true);
+                    return true;
+                }
+                Entity cushion = entity.level().getEntities(entity, entity.getBoundingBox().inflate(16.0D),
+                                e -> e.isAlive() && !e.isVehicle() && isCushionEntity(e))
+                        .stream()
+                        .min(java.util.Comparator.comparingDouble(entity::distanceToSqr))
+                        .orElse(null);
+                if (cushion != null && entity.startRiding(cushion, false, true)) {
+                    entity.sendChatMessage(player, "interaction.sitcushion.success");
+                } else {
+                    entity.sendChatMessage(player, "interaction.sitcushion.fail.notnearby");
                 }
                 return true;
             }
@@ -156,6 +169,10 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                 return true;
             }
             case "adopt" -> {
+                if (!com.ancientkira.mca.server.AdoptionEffects.canAdopt(entity, player)) {
+                    entity.sendChatMessage(player, "interaction.adopt.unavailable");
+                    return true;
+                }
                 entity.sendChatMessage(player, "interaction.adopt.success");
                 FamilyTreeNode parentNode = FamilyTree.get((ServerLevel) player.level()).getOrCreate(player);
                 Optional<FamilyTreeNode> parentSpouse = FamilyTree.get((ServerLevel) player.level()).getOrEmpty(parentNode.partner());
@@ -211,6 +228,33 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
             }
             case "pardon" -> {
                 com.ancientkira.mca.server.RaiderSocial.redeem(entity);
+                return true;
+            }
+            case "breakup" -> {
+                if (com.ancientkira.mca.entity.interaction.Constraint.CAN_BREAKUP.test(entity, player)) {
+                    var entry = entity.getRelationships().getFamilyEntry();
+                    java.util.UUID partnerId = entry.partner();
+                    String partnerName = partnerId != null
+                            ? FamilyTree.get((ServerLevel) entity.level()).getOrEmpty(partnerId).map(FamilyTreeNode::getName).orElse("their spouse")
+                            : "their spouse";
+                    entity.getVillagerBrain().getMemoriesForPlayer(player).modHearts(-50);
+                    entity.getVillagerBrain().modifyMoodValue(-10);
+                    entity.getRelationships().endRelationShip(RelationshipState.SINGLE);
+                    if (partnerId != null) {
+                        entity.getVillagerBrain().getMemoriesForEntity(partnerId).modHearts(-50);
+                        Entity spouseEntity = ((ServerLevel) entity.level()).getEntity(partnerId);
+                        if (spouseEntity instanceof VillagerEntityMCA spouse) {
+                            spouse.getVillagerBrain().getMemoriesForPlayer(player).modHearts(-50);
+                            spouse.getVillagerBrain().getMemoriesForEntity(entity.getUUID()).modHearts(-50);
+                            spouse.getVillagerBrain().modifyMoodValue(-10);
+                            spouse.getRelationships().endRelationShip(RelationshipState.SINGLE);
+                        } else {
+                            FamilyTree.get((ServerLevel) entity.level()).getOrEmpty(partnerId)
+                                    .ifPresent(node -> node.updatePartner(null, null));
+                        }
+                    }
+                    player.sendSystemMessage(Component.translatable("mca.breakup.success", entity.getName(), partnerName));
+                }
                 return true;
             }
             case "stay_in_village" -> {
@@ -330,6 +374,20 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                 }
             }
         }
+    }
+
+    public static boolean hasCushionSupport() {
+        if (com.ancientkira.mca.MCA.platformHelper.isModLoaded("drops_backport")) return true;
+        for (var key : net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.keySet()) {
+            if ("cushion".equals(key.getPath()) || "minecraft:cushion".equals(key.toString())) return true;
+        }
+        String ver = net.minecraft.SharedConstants.getCurrentVersion().name();
+        return ver != null && ver.startsWith("26.3");
+    }
+
+    private static boolean isCushionEntity(Entity e) {
+        String path = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+        return "cushion".equals(path) || path.endsWith("_cushion") || path.contains("cushion");
     }
 
     private boolean handlePickUp(ServerPlayer player) {

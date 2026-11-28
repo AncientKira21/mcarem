@@ -1,0 +1,18 @@
+{
+  "priority": 1,
+  "conditions": [
+    {
+      "profession": "minecraft:farmer",
+      "satisfaction_boost": 14
+    }
+  ],
+  "items": {
+    "minecraft:wheat_seeds": 0,
+    "minecraft:beetroot_seeds": 0,
+    "minecraft:pumpkin_seeds": 0,
+    "minecraft:melon_seeds": 0,
+    "minecraft:torchflower_seeds": 0,
+    "minecraft:pitcher_pod": 0,
+    "minecraft:bone_meal": 0
+  }
+}

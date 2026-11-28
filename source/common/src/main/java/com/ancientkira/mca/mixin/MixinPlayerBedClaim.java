@@ -15,10 +15,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerPlayerGameMode.class)
 abstract class MixinPlayerBedClaim {
-    @Inject(method = "useItemOn", at = @At("HEAD"))
+    @Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)
     private void mca$claimHomeBed(ServerPlayer player, Level level, ItemStack stack, InteractionHand hand,
                                   BlockHitResult hit, CallbackInfoReturnable<InteractionResult> callback) {
-        if (!player.isSecondaryUseActive() && level instanceof net.minecraft.server.level.ServerLevel world)
+        if (!(level instanceof net.minecraft.server.level.ServerLevel world)) return;
+        if (player.isSecondaryUseActive()) {
+            if (hand == InteractionHand.MAIN_HAND && stack.isEmpty() && PlayerBedClaims.release(player, world, hit.getBlockPos())) {
+                player.sendOverlayMessage(net.minecraft.network.chat.Component.translatable("mca.bed.reservation_released"));
+                callback.setReturnValue(InteractionResult.SUCCESS);
+            }
+        } else {
             PlayerBedClaims.claim(player, world, hit.getBlockPos());
+        }
     }
 }

@@ -13,6 +13,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.monster.zombie.ZombieVillager;
@@ -27,6 +28,8 @@ public class SpawnQueue {
     private static final SpawnQueue INSTANCE = new SpawnQueue();
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.raid.Raider> raiderSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader> traderSpawnQueue = new ConcurrentLinkedQueue<>();
+    private static final String NATIVE_VILLAGE_RESIDENT = "mca_native_village_resident";
+    private final ConcurrentLinkedQueue<Villager> piglinSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Villager> villagerSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<ZombieVillager> zombieVillagerSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Zombie> zombieSpawnList = new ConcurrentLinkedQueue<>();
@@ -54,6 +57,7 @@ public class SpawnQueue {
         com.ancientkira.mca.MCA.getServer().ifPresent(server ->
                 com.ancientkira.mca.server.world.data.VillagerTrackerManager.get(server.overworld()).tickRescueRequests(server));
         convertWanderingTrader();
+        spawnVillagePiglin();
         net.minecraft.world.entity.raid.Raider pillager = raiderSpawnQueue.poll();
         if (pillager != null && raiderProfession(pillager) == null) {
             pillager.level().addFreshEntity(pillager);
@@ -143,6 +147,27 @@ public class SpawnQueue {
         }
     }
 
+    private void spawnVillagePiglin() {
+        Villager source = piglinSpawnQueue.poll();
+        if (source == null) return;
+        ServerLevel world = (ServerLevel) source.level();
+        boolean brute = world.getRandom().nextFloat() < 0.25F;
+        Entity spawned = (brute ? EntityType.PIGLIN_BRUTE : EntityType.PIGLIN).create(world, EntitySpawnReason.STRUCTURE);
+        if (spawned instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin) {
+            piglin.snapTo(source.getX(), source.getY(), source.getZ(), source.getYRot(), source.getXRot());
+            piglin.finalizeSpawn(world, world.getCurrentDifficultyAt(source.blockPosition()), EntitySpawnReason.STRUCTURE, null);
+            NativeSocial.setAge(piglin, source.getAge());
+            OverworldPiglins.grantZombificationProtection(piglin);
+            piglin.setPersistenceRequired();
+            if (world.addFreshEntity(piglin)) {
+                source.discard();
+                return;
+            }
+        }
+        source.addTag(NATIVE_VILLAGE_RESIDENT);
+        world.addFreshEntity(source);
+    }
+
     private void convertWanderingTrader() {
         var trader = traderSpawnQueue.poll();
         if (trader == null) return;
@@ -193,6 +218,18 @@ public class SpawnQueue {
         for (String tag : entity.entityTags()) {
             villager.addTag(tag);
         }
+
+        if (villager instanceof ZombieVillagerEntityMCA zombieVillager) {
+            for (net.minecraft.world.entity.EquipmentSlot slot : net.minecraft.world.entity.EquipmentSlot.values()) {
+                if (slot.getType() == net.minecraft.world.entity.EquipmentSlot.Type.HUMANOID_ARMOR
+                        || slot.getType() == net.minecraft.world.entity.EquipmentSlot.Type.HAND) {
+                    net.minecraft.world.item.ItemStack stack = entity.getItemBySlot(slot);
+                    if (!stack.isEmpty()) {
+                        zombieVillager.setItemSlot(slot, stack.copy());
+                    }
+                }
+            }
+        }
     }
 
     public boolean addVillager(Entity entity) {
@@ -216,9 +253,22 @@ public class SpawnQueue {
         if (Config.getInstance().overwriteOriginalVillagers
             && (entity.getClass().equals(Villager.class) ||
                 Config.getInstance().moddedVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()) && entity instanceof Villager)
-            && shouldGetConverted(entity)
-            && !villagerSpawnQueue.contains(entity)) {
-            return villagerSpawnQueue.add((Villager) entity);
+            && !entity.entityTags().contains(NATIVE_VILLAGE_RESIDENT)
+            && shouldGetConverted(entity)) {
+            Villager villager = (Villager) entity;
+            if (piglinSpawnQueue.contains(villager) || villagerSpawnQueue.contains(villager)) return true;
+            if (entity.getClass() == Villager.class && OverworldPiglins.usesVillageRules(entity.level())
+                    && ((IVillagerEntity) villager).mca$isVillageSpawn()) {
+                float roll = villager.getRandom().nextFloat();
+                float piglinChance = Math.clamp(Config.getInstance().villagePiglinChance, 0, 1);
+                float vanillaChance = Math.clamp(Config.getInstance().villageVanillaVillagerChance, 0, 1);
+                if (roll < piglinChance) return piglinSpawnQueue.add(villager);
+                if (roll < piglinChance + vanillaChance) {
+                    villager.addTag(NATIVE_VILLAGE_RESIDENT);
+                    return false;
+                }
+            }
+            return villagerSpawnQueue.add(villager);
         }
         if (Config.getInstance().overwriteOriginalZombieVillagers
             && (entity.getClass().equals(ZombieVillager.class) ||

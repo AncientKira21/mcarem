@@ -83,7 +83,20 @@ public class VillagerBrain<E extends Mob & VillagerLike<E>> {
             });
         }
 
+        entity.getBrain().getMemoryInternal(net.minecraft.world.entity.ai.memory.MemoryModuleType.HURT_BY)
+                .filter(src -> src.is(net.minecraft.tags.DamageTypeTags.IS_FALL))
+                .ifPresent(src -> entity.getBrain().eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.HURT_BY));
         boolean panicking = entity.getBrain().isActive(Activity.PANIC);
+        boolean isBrave = (entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA v
+                && (v.isGuard() || com.ancientkira.mca.registry.ProfessionsMCA.isRaider(v.getProfession())))
+                || entity.getTraits().hasTrait(com.ancientkira.mca.entity.ai.Traits.TOUGH);
+        if (panicking && (isBrave
+                || (!entity.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.HURT_BY)
+                    && !entity.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.HURT_BY_ENTITY)
+                    && !entity.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_HOSTILE)))) {
+            entity.getBrain().setActiveActivityIfPossible(Activity.IDLE);
+            panicking = false;
+        }
         if (panicking != entity.getTrackedValue(PANICKING)) {
             entity.setTrackedValue(PANICKING, panicking);
         }
@@ -167,16 +180,27 @@ public class VillagerBrain<E extends Mob & VillagerLike<E>> {
     }
 
     public Memories getMemoriesForPlayer(Player player) {
+        return getMemoriesForEntity(player.getUUID());
+    }
+
+    public Memories getMemoriesForEntity(UUID targetUuid) {
         CompoundTag nbt = entity.getTrackedValue(MEMORIES);
         nbt = nbt == null ? new CompoundTag() : nbt;
-        CompoundTag compoundTag = nbt.getCompound(player.getUUID().toString()).orElseGet(CompoundTag::new);
-        Memories returnMemories = Memories.fromCNBT(entity, compoundTag, player.getUUID());
+        CompoundTag compoundTag = nbt.getCompound(targetUuid.toString()).orElseGet(CompoundTag::new);
+        Memories returnMemories = Memories.fromCNBT(entity, compoundTag, targetUuid);
         if (returnMemories == null) {
-            returnMemories = new Memories(this, player.level().getGameTime(), player.getUUID());
-            nbt.put(player.getUUID().toString(), returnMemories.toCNBT());
+            returnMemories = new Memories(this, entity.level().getGameTime(), targetUuid);
+            nbt.put(targetUuid.toString(), returnMemories.toCNBT());
             entity.setTrackedValue(MEMORIES, nbt);
         }
+        returnMemories.normalizeFamilyHearts();
         return returnMemories;
+    }
+
+    public boolean isRelatedTo(UUID player) {
+        return entity.level() instanceof ServerLevel world
+                && com.ancientkira.mca.server.world.data.FamilyTree.get(world).getOrEmpty(entity.getUUID())
+                        .filter(entry -> entry.isRelative(player)).isPresent();
     }
 
     public Personality getPersonality() {
@@ -337,14 +361,12 @@ public class VillagerBrain<E extends Mob & VillagerLike<E>> {
      * Read the move state from the active memory.
      */
     public void updateMoveState() {
-        if (getMoveState() == MoveState.FOLLOW && entity.getBrain().getMemoryInternal(MemoryModuleTypeMCA.PLAYER_FOLLOWING).isEmpty()) {
-            if (entity.getBrain().getMemoryInternal(MemoryModuleTypeMCA.STAYING).isPresent()) {
-                entity.setTrackedValue(MOVE_STATE, MoveState.STAY);
-            } else if (entity.getBrain().getMemoryInternal(MemoryModuleTypeMCA.PLAYER_FOLLOWING).isPresent()) {
-                entity.setTrackedValue(MOVE_STATE, MoveState.FOLLOW);
-            } else {
-                entity.setTrackedValue(MOVE_STATE, MoveState.MOVE);
-            }
+        if (entity.getBrain().getMemoryInternal(MemoryModuleTypeMCA.PLAYER_FOLLOWING).isPresent()) {
+            entity.setTrackedValue(MOVE_STATE, MoveState.FOLLOW);
+        } else if (entity.getBrain().getMemoryInternal(MemoryModuleTypeMCA.STAYING).isPresent()) {
+            entity.setTrackedValue(MOVE_STATE, MoveState.STAY);
+        } else if (getMoveState() == MoveState.FOLLOW || getMoveState() == MoveState.STAY) {
+            entity.setTrackedValue(MOVE_STATE, MoveState.MOVE);
         }
     }
 

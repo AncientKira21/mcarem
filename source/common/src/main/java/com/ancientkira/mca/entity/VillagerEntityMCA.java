@@ -4,6 +4,7 @@ import com.mojang.serialization.MapCodec;
 import com.ancientkira.mca.Config;
 import com.ancientkira.mca.MCA;
 import com.ancientkira.mca.server.PillagerRaids;
+import com.ancientkira.mca.server.RaiderSocial;
 import com.ancientkira.mca.MCAClient;
 import com.ancientkira.mca.entity.ai.*;
 import com.ancientkira.mca.entity.ai.brain.VillagerBrain;
@@ -160,6 +161,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     private int despawnDelay;
     private int burned;
     private long lastHit = 0;
+    private boolean mcaFallScreamed;
     private int prevGrowthAmount;
     private boolean interactedWith;
     private int lastAppliedHealthLevel = Integer.MIN_VALUE;
@@ -179,6 +181,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     public VillagerEntityMCA(EntityType<VillagerEntityMCA> type, Level w, Gender gender) {
         super(type, w);
+        // MCA villagers should not be removed by mob despawn checks after a dimension trip.
+        setPersistenceRequired();
         this.archerMoveControl = new ArcherMoveControl(this);
         this.moveControl = this.archerMoveControl;
         genetics.setGender(gender);
@@ -201,9 +205,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public void setJumping(boolean jumping) {
-        boolean navigationControlsClimb = this.getNavigation() instanceof MCAGroundPathNavigation navigation
-                && (navigation.isControllingClimbable() || navigation.isControllingJump());
-        super.setJumping(jumping && !navigationControlsClimb);
+        if (jumping && getNavigation() instanceof MCAGroundPathNavigation navigation) {
+            jumping = !navigation.isControllingClimbable() && !navigation.isControllingJump()
+                    && navigation.canJumpAlongPath();
+        }
+        super.setJumping(jumping);
     }
 
     public static <E extends Entity> CDataManager.Builder<E> createTrackedData(CDataManager.Builder<E> builder) {
@@ -312,9 +318,14 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     public void refreshBrain(ServerLevel world) {
         Brain<VillagerEntityMCA> brain = getMCABrain();
         Optional<Player> followingPlayer = brain.getMemoryInternal(MemoryModuleTypeMCA.PLAYER_FOLLOWING);
+        Optional<Boolean> staying = brain.getMemoryInternal(MemoryModuleTypeMCA.STAYING);
         brain.stopAll(world, this);
         this.brain = VillagerTasksMCA.createProfile().makeBrain(this, brain.pack());
         followingPlayer.ifPresent(player -> getMCABrain().setMemory(MemoryModuleTypeMCA.PLAYER_FOLLOWING, player));
+        staying.ifPresent(stay -> getMCABrain().setMemory(MemoryModuleTypeMCA.STAYING, stay));
+        if (followingPlayer.isPresent() || staying.isPresent()) {
+            getVillagerBrain().updateMoveState();
+        }
         VillagerTasksMCA.initializeTasks(this, getMCABrain());
     }
 
@@ -487,12 +498,26 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
+    private boolean canFightVillager(VillagerEntityMCA other) {
+        return isHostile() || other.isHostile()
+                || ProfessionsMCA.isRaider(getProfession()) || ProfessionsMCA.isRaider(other.getProfession())
+                || com.ancientkira.mca.server.VillageWarfare.isEnemy(this, other);
+    }
+
     @Override
     public boolean doHurtTarget(ServerLevel level, Entity target) {
         if (!(target instanceof LivingEntity victim)
                 || !com.ancientkira.mca.entity.ai.MeleeAttack.canHit(this, victim)) return false;
         if (getAgeState() == AgeState.BABY || target == this || target.getUUID().equals(getUUID())
                 || target instanceof LivingEntity living && !com.ancientkira.mca.entity.ai.GuardPerception.canLocate(this,living)) return false;
+        if (target == getVehicle() || com.ancientkira.mca.server.VillagerMounts.isTamedJockeyMount(target)
+                || (target instanceof VillagerEntityMCA other && !canFightVillager(other))) {
+            getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+            getBrain().eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
+            getBrain().eraseMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY);
+            setTarget(null);
+            return false;
+        }
         boolean hurt = super.doHurtTarget(level, target);
         if (hurt) {
             attackedEntity(target);
@@ -565,6 +590,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (stack.is(ItemsMCA.VILLAGER_EDITOR) && isAlive()) {
             return stack.interactLivingEntity(player, this, hand);
         }
+        if (isSleeping()) {
+            if (!level().isClientSide()) stopSleeping();
+            return InteractionResult.SUCCESS;
+        }
+
         boolean isOnBlacklist = Config.getInstance().villagerInteractionItemBlacklist.contains(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
         if (hand.equals(InteractionHand.MAIN_HAND) && !isOnBlacklist && !stack.is(TagsMCA.Items.VILLAGER_EGGS) && canInteractWithItemStackInHand(stack)) {
             //make sure dialogueType is synced in case the client needs it
@@ -841,15 +871,28 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public boolean hurtServer(ServerLevel level, DamageSource source, float damageAmount) {
-        if (!isAlive() || isRemoved() || com.ancientkira.mca.server.VillageWarfare.knockedOut(this) || isKidnapped() || source.getEntity() == this) return false;
+        if (!isAlive() || isRemoved()) return false;
+        // Older saves and converted entities can carry an unintended invulnerable flag.
+        // Keep the intentional exceptions (crib passengers and knocked-out war participants).
+        if (isInvulnerable() && !(getVehicle() instanceof com.ancientkira.mca.entity.CribEntity)
+                && !com.ancientkira.mca.server.VillageWarfare.knockedOut(this)) {
+            this.setInvulnerable(false);
+        }
+        boolean bypassesInvulnerability = source.is(DamageTypeTags.BYPASSES_INVULNERABILITY);
+        if (!bypassesInvulnerability) {
+            if (com.ancientkira.mca.server.VillageWarfare.knockedOut(this) || isKidnapped() || source.getEntity() == this) return false;
+            if (source.getEntity() == getVehicle() || com.ancientkira.mca.server.VillagerMounts.isTamedJockeyMount(source.getEntity())) return false;
+            if (source.getEntity() instanceof VillagerEntityMCA attacker && !canFightVillager(attacker)) return false;
+        }
+        com.ancientkira.mca.server.RainEscort.onHit(this, source);
         // no baby squishes
-        if (getVehicle() instanceof Player) {
+        if (!bypassesInvulnerability && getVehicle() instanceof Player) {
             return super.hurtServer(level, source, 0.0f);
         }
 
         // you can't hit babies!
         // TODO: Verify the `isUnblockable` replacement for 1.19.4, ensure same behavior
-        if (!Config.getInstance().canHurtBabies && !source.is(DamageTypeTags.BYPASSES_SHIELD) && getAgeState() == AgeState.BABY) {
+        if (!bypassesInvulnerability && !Config.getInstance().canHurtBabies && !source.is(DamageTypeTags.BYPASSES_SHIELD) && getAgeState() == AgeState.BABY) {
             if (source.getEntity() instanceof Player && requestCooldown()) {
                 sendEventMessage(Component.translatable("villager.baby_hit"));
             }
@@ -857,17 +900,44 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         // Guards take 50% less damage
-        if (getProfession() == ProfessionsMCA.GUARD) {
+        if (!bypassesInvulnerability && getProfession() == ProfessionsMCA.GUARD) {
             damageAmount *= 0.5f;
         }
 
-        if (getTraits().hasTrait(Traits.TOUGH)) {
+        if (!bypassesInvulnerability && getTraits().hasTrait(Traits.TOUGH)) {
             damageAmount *= 0.75f;
+        }
+
+        Entity attacker = source.getEntity();
+
+        // Golems pardon ordinary villagers, but must continue fighting raider professions.
+        if (!bypassesInvulnerability && attacker instanceof IronGolem golem && !ProfessionsMCA.isRaider(getProfession())
+                && !com.ancientkira.mca.server.GolemAllies.enemy(golem, this)) {
+            golem.stopBeingAngry();
+            damageAmount *= 0.0f;
+        }
+
+        if (!bypassesInvulnerability && damageAmount > 0 && getHealth() <= 6.0F) prepareTotem();
+        boolean hurt = super.hurtServer(level, source, damageAmount);
+
+        if (!hurt || damageAmount <= 0.0F) {
+            getBrain().eraseMemory(MemoryModuleType.HURT_BY);
+            getBrain().eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
+            return hurt;
+        }
+
+        if (source.is(DamageTypeTags.IS_FALL)) {
+            // Don't panic like cowards over stubbing a toe on a fall.
+            getBrain().eraseMemory(MemoryModuleType.HURT_BY);
+            if (getBrain().isActive(net.minecraft.world.entity.schedule.Activity.PANIC)
+                    && !getBrain().hasMemoryValue(MemoryModuleType.NEAREST_HOSTILE)) {
+                getBrain().setActiveActivityIfPossible(net.minecraft.world.entity.schedule.Activity.IDLE);
+            }
         }
 
         if (!level().isClientSide()) {
             //scream and loose hearts
-            if (source.getEntity() instanceof Player player) {
+            if (attacker instanceof Player player) {
                 if (level().getGameTime() - lastHit > 40) {
                     lastHit = level().getGameTime();
                     if (!isGuard() && !ProfessionsMCA.isRaider(getProfession()) && requestCooldown()) {
@@ -892,17 +962,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             }
         }
 
-        Entity attacker = source.getEntity();
-
-        // Golems pardon ordinary villagers, but must continue fighting raider professions.
-        if (attacker instanceof IronGolem golem && !ProfessionsMCA.isRaider(getProfession())
-                && !com.ancientkira.mca.server.GolemAllies.enemy(golem, this)) {
-            golem.stopBeingAngry();
-            damageAmount *= 0.0f;
+        if (isGuard() || ProfessionsMCA.isRaider(getProfession()) || getTraits().hasTrait(Traits.TOUGH)) {
+            // Brave/tough villagers and guards don't panic like cowards.
+            if (getBrain().isActive(net.minecraft.world.entity.schedule.Activity.PANIC)) {
+                getBrain().setActiveActivityIfPossible(net.minecraft.world.entity.schedule.Activity.IDLE);
+            }
         }
-
-        if (damageAmount > 0 && getHealth() <= 6.0F) prepareTotem();
-        boolean hurt = super.hurtServer(level, source, damageAmount);
         if (hurt && attacker instanceof VillagerEntityMCA enemy
                 && com.ancientkira.mca.server.VillageWarfare.isEnemy(this, enemy)) {
             if (isSleeping()) stopSleeping();
@@ -920,41 +985,39 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             getBrain().setMemory(MemoryModuleTypeMCA.HIT_BY_PLAYER, Optional.of(livingEntity));
             getBrain().setMemory(MemoryModuleTypeMCA.SMALL_BOUNTY, victimBountyBeforeHit + 1);
 
-            Vec3 pos = position();
-            level().getEntitiesOfClass(VillagerEntityMCA.class, new AABB(pos, pos).inflate(32)).forEach(v -> {
-                if (v.isAlive() && !v.isHostile() && this.distanceToSqr(v) <= 1024) {
-                    if (attacker instanceof Player player) {
-                        if (v.isGuard()) {
-                            int previousBounty = v == this ? victimBountyBeforeHit
-                                    : v.getBrain().getMemoryInternal(MemoryModuleTypeMCA.HIT_BY_PLAYER)
-                                            .filter(previous -> previous == livingEntity).isPresent() ? v.getSmallBounty() : 0;
-                            int bounty = isAlive() ? previousBounty + 1 : Math.max(3, previousBounty + 1);
-                            v.getBrain().setMemory(MemoryModuleTypeMCA.SMALL_BOUNTY, bounty);
-                            v.getBrain().setMemory(MemoryModuleTypeMCA.HIT_BY_PLAYER, livingEntity);
-                            int maxWarning = Math.max(0, v.getMaxWarnings(player));
-                            if (bounty > maxWarning) {
-                                // ok, that was enough
-                                v.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, livingEntity);
-                            } else {
-                                // Approach to warn the attacker without abandoning an active fight.
-                                if (!v.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) {
-                                    v.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, new EntityTracker(livingEntity, true));
-                                    v.getBrain().setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(new EntityTracker(livingEntity, false), 0.75F, 3));
-                                }
-                                if (bounty == 1 || bounty == maxWarning) {
-                                    v.sendChatMessage(player, "villager.warning");
-                                }
-                            }
-                        }
-                    } else if (v.isGuard()) {
-                        // non players get attacked straight away
-                        v.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, livingEntity);
-                    }
-                }
-            });
+            notifyNearbyGuards(level, this, livingEntity, victimBountyBeforeHit);
         }
 
         return hurt;
+    }
+
+    public static void notifyNearbyGuards(ServerLevel world, LivingEntity victim, LivingEntity attacker,
+                                         int victimBountyBeforeHit) {
+        if (!attacker.isAlive() || attacker instanceof Player player && (player.isCreative() || player.isSpectator())) return;
+        for (VillagerEntityMCA guard : world.getEntitiesOfClass(VillagerEntityMCA.class, victim.getBoundingBox().inflate(32),
+                v -> v.isAlive() && !v.isHostile() && v.isGuard() && victim.distanceToSqr(v) <= 1024)) {
+            if (!(attacker instanceof Player player)) {
+                guard.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, attacker);
+                continue;
+            }
+            int previousBounty = guard == victim ? victimBountyBeforeHit
+                    : guard.getBrain().getMemoryInternal(MemoryModuleTypeMCA.HIT_BY_PLAYER)
+                            .filter(previous -> previous == attacker).isPresent() ? guard.getSmallBounty() : 0;
+            int bounty = victim.isAlive() ? previousBounty + 1 : Math.max(3, previousBounty + 1);
+            guard.getBrain().setMemory(MemoryModuleTypeMCA.SMALL_BOUNTY, bounty);
+            guard.getBrain().setMemory(MemoryModuleTypeMCA.HIT_BY_PLAYER, attacker);
+            int maxWarnings = Math.max(0, guard.getMaxWarnings(player));
+            if (bounty > maxWarnings) {
+                guard.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, attacker);
+            } else {
+                if (!guard.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) {
+                    guard.getBrain().setMemory(MemoryModuleType.LOOK_TARGET, new EntityTracker(attacker, true));
+                    guard.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                            new WalkTarget(new EntityTracker(attacker, false), 0.75F, 3));
+                }
+                if (bounty == 1 || bounty == maxWarnings) guard.sendChatMessage(player, "villager.warning");
+            }
+        }
     }
 
     private boolean requestCooldown() {
@@ -1351,8 +1414,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             }
             if (getTarget() != null && (!getTarget().isAlive() || getTarget().isRemoved() || getTarget().level() != level()
                     || !com.ancientkira.mca.entity.ai.GuardPerception.canLocate(this,getTarget())
-                    || (getTarget().isSleeping() && (getTarget() instanceof net.minecraft.world.entity.monster.zombie.Zombie || getTarget() instanceof ZombieVillagerEntityMCA))
-                    || (getTarget() instanceof ZombieVillagerEntityMCA z && com.ancientkira.mca.server.InfirmaryCare.isZombiePatient(z)))) {
+                    || (getTarget().isSleeping() && (getTarget() instanceof net.minecraft.world.entity.monster.zombie.Zombie || getTarget() instanceof ZombieVillagerEntityMCA || getTarget() instanceof net.minecraft.world.entity.monster.zombie.ZombifiedPiglin))
+                    || (getTarget() instanceof ZombieVillagerEntityMCA z && com.ancientkira.mca.server.InfirmaryCare.isZombiePatient(z))
+                    || (getTarget() instanceof net.minecraft.world.entity.monster.zombie.ZombifiedPiglin zp && com.ancientkira.mca.server.InfirmaryCare.isZombifiedPiglinPatient(zp)))) {
                 setTarget(null);
                 getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
                 getBrain().eraseMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY);
@@ -1361,6 +1425,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
         // Run before native travel, so water exists before the landing collision.
         com.ancientkira.mca.server.WaterBucketClutch.tick(this);
+        if (!level().isClientSide()) {
+            boolean waterCombat = com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.combatWaterPursuit(this);
+            setPathfindingMalus(PathType.WATER, waterCombat ? 0.0F : 12.0F);
+            setPathfindingMalus(PathType.WATER_BORDER, waterCombat ? 0.0F : 16.0F);
+        }
         super.aiStep();
         com.ancientkira.mca.server.PowerCoilCompatibility.tick(this);
         com.ancientkira.mca.server.VillageWarfare.tickParticipant(this);
@@ -1389,21 +1458,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         if (!level().isClientSide()) {
-            if (tickCount % 200 == 0
-                    && getHealth() < getMaxHealth()
-                    && !getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)) {
-                // if the villager has food they should try to eat.
-                ItemStack food = getMainHandItem();
-                FoodProperties foodProperties = food.get(DataComponents.FOOD);
-                if (canEat(food, foodProperties)) {
-                    eat(food, foodProperties);
-                } else {
-                    //noinspection ConstantConditions
-                    if (!findAndEquipToMain(VillagerEntityMCA::canEat)) {
-                        heal(1); // natural regeneration
-                    }
-                }
-            }
+            tickPersonalCare((ServerLevel) level());
 
             if (tickCount % 5 == 0) {
                 com.ancientkira.mca.entity.ai.brain.tasks.CloseRememberedDoorsTask.tickDoors((ServerLevel) level(), this);
@@ -1423,6 +1478,26 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             }
             if (tickCount % 100 == 0) {
                 com.ancientkira.mca.server.RaiderSocial.restoreKnownFriendships(this);
+            }
+            if (tickCount % 200 == 0 && level() instanceof ServerLevel serverWorld && isAlive()
+                    && !isBaby() && !isSleeping() && !isKidnapped() && !getVillagerBrain().isPanicking()
+                    && !ProfessionsMCA.isRaider(getProfession()) && getProfession() != ProfessionsMCA.OUTLAW) {
+                var nearby = serverWorld.getEntitiesOfClass(VillagerEntityMCA.class, getBoundingBox().inflate(8.0),
+                        other -> other != this && other.isAlive() && !other.isBaby() && !other.isSleeping()
+                                && !ProfessionsMCA.isRaider(other.getProfession())
+                                && other.getProfession() != ProfessionsMCA.OUTLAW
+                                && hasLineOfSight(other));
+                if (!nearby.isEmpty()) {
+                    VillagerEntityMCA partner = nearby.get(random.nextInt(nearby.size()));
+                    if (getUUID().compareTo(partner.getUUID()) < 0) {
+                        int delta = getVillagerBrain().getPersonality() == partner.getVillagerBrain().getPersonality() ? 4 : 2;
+                        if (getVillagerBrain().getPersonality() == Personality.GLOOMY || getVillagerBrain().getPersonality() == Personality.CRABBY) {
+                            delta = Math.max(1, delta - 1);
+                        }
+                        getVillagerBrain().getMemoriesForEntity(partner.getUUID()).modHearts(delta);
+                        partner.getVillagerBrain().getMemoriesForEntity(getUUID()).modHearts(delta);
+                    }
+                }
             }
             com.ancientkira.mca.server.PillagerRaids.tick(this);
             com.ancientkira.mca.server.VillageWarfare.tickCombat(this);
@@ -1477,24 +1552,18 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
     }
 
-    protected boolean findAndEquipToMain(Predicate<ItemStack> predicate) {
-        int slot = InventoryUtils.getFirstSlotContainingItem(getInventory(), predicate);
-
-        if (slot > -1) {
-            ItemStack replacement = getInventory().getItem(slot).split(1);
-
-            if (!replacement.isEmpty()) {
-                setItemInHand(getDominantHand(), replacement);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     @Override
     public void tick() {
         super.tick();
+
+        if (!level().isClientSide()) {
+            // Reassert for villagers loaded from older saves without PersistenceRequired.
+            setPersistenceRequired();
+            if (isInvulnerable() && !(getVehicle() instanceof com.ancientkira.mca.entity.CribEntity)
+                    && !com.ancientkira.mca.server.VillageWarfare.knockedOut(this)) {
+                this.setInvulnerable(false);
+            }
+        }
         if (level() instanceof ServerLevel && getTrackedValue(FAVORITE_FOOD).isEmpty()) {
             setTrackedValue(FAVORITE_FOOD, getFavoriteFood());
             setTrackedValue(FAVORITE_COLOR, getFavoriteColor());
@@ -1503,6 +1572,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         com.ancientkira.mca.server.VillagerSleepSafety.tick(this);
         com.ancientkira.mca.server.MourningAwareness.tick(this);
         com.ancientkira.mca.server.FamilyCalm.tick(this);
+        com.ancientkira.mca.server.RainEscort.tick(this);
 
         // update visual age
         int age = getTrackedValue(GROWTH_AMOUNT);
@@ -1512,11 +1582,6 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         if (level().isClientSide()) {
-            // procreate anim
-            if (relations.isProcreating()) {
-                yHeadRot += 50;
-            }
-
             // mood particles
             Mood mood = mcaBrain.getMood();
                 if (mood.getParticle() != null && this.tickCount % mood.getParticleInterval() == 0 && getRandom().nextBoolean()) {
@@ -1542,8 +1607,29 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             }
 
             // panic screams
-            if (this.tickCount % 90 == 0 && mcaBrain.isPanicking()) {
+            if (this.tickCount % 90 == 0 && mcaBrain.isPanicking()
+                    && com.ancientkira.mca.entity.ai.brain.VillagerTasksMCA.isInDanger(this)) {
                 sendChatToAllAround("villager.scream");
+            }
+
+            // Scream when falling if Punchy! Moves is loaded
+            if (onGround() || isInWater() || isInLava()) {
+                mcaFallScreamed = false;
+            } else if (!mcaFallScreamed && fallDistance > 3.5F && getDeltaMovement().y < -0.35D
+                    && !isNoAi() && !isPassenger() && com.ancientkira.mca.MCA.platformHelper.isModLoaded("punchy_moves")) {
+                mcaFallScreamed = true;
+                level().broadcastEntityEvent(this, Status.MCA_VILLAGER_SCREAM);
+            }
+
+            // Never keep attacking own vehicle or a tamed/ridden mount
+            if (this.tickCount % 5 == 0) {
+                LivingEntity atk = getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET).orElse(null);
+                if (atk != null && (atk == getVehicle() || com.ancientkira.mca.server.VillagerMounts.isTamedJockeyMount(atk))) {
+                    getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+                    getBrain().eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
+                    getBrain().eraseMemory(MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY);
+                    setTarget(null);
+                }
             }
 
             // sirben noises
@@ -1613,9 +1699,94 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         this.setOnGround(oldOnGround);
     }
 
-    private void eat(ItemStack stack, FoodProperties foodProperties) {
-        heal(foodProperties.nutrition());
-        setItemInHand(getDominantHand(), stack.finishUsingItem(level(), this));
+    private int stowedCareSlot = -1;
+    private ItemStack stowedCareEquipment = ItemStack.EMPTY;
+    private long nextCare;
+
+    public boolean needsMilk() {
+        return !getTraits().hasTrait(Traits.LACTOSE_INTOLERANCE) && getActiveEffects().stream()
+                .anyMatch(effect -> effect.getEffect().value().getCategory()
+                        == net.minecraft.world.effect.MobEffectCategory.HARMFUL);
+    }
+
+    private boolean needsPotion(ItemStack stack) {
+        if (!stack.is(net.minecraft.world.item.Items.POTION)) return false;
+        var contents = stack.get(DataComponents.POTION_CONTENTS);
+        if (contents == null) return false;
+        boolean needed = false;
+        for (var effect : contents.getAllEffects()) {
+            var type = effect.getEffect();
+            if (!type.value().isBeneficial()) return false;
+            if (hasEffect(type)) continue;
+            needed |= (type.equals(MobEffects.INSTANT_HEALTH) || type.equals(MobEffects.REGENERATION))
+                    && getHealth() <= getMaxHealth() - 4
+                    || type.equals(MobEffects.FIRE_RESISTANCE) && (isOnFire() || isInLava())
+                    || type.equals(MobEffects.WATER_BREATHING) && isUnderWater() && getAirSupply() < 100;
+        }
+        return needed;
+    }
+
+    private void tickPersonalCare(ServerLevel world) {
+        if (!isUsingItem() && stowedCareSlot >= 0) {
+            if (getInventory().getItem(stowedCareSlot) == stowedCareEquipment) {
+                getInventory().setItem(stowedCareSlot, getItemInHand(getDominantHand()));
+                setItemInHand(getDominantHand(), stowedCareEquipment);
+            }
+            stowedCareSlot = -1;
+            stowedCareEquipment = ItemStack.EMPTY;
+        }
+        if (isUsingItem() || world.getGameTime() < nextCare || isSleeping() || isBaby() || isTrading()
+                || getInteractions().getInteractingPlayer().isPresent()) return;
+        nextCare = world.getGameTime() + 20;
+        if (needsMilk() && startCare(stack -> stack.is(net.minecraft.world.item.Items.MILK_BUCKET))
+                || startCare(this::needsPotion)) {
+            nextCare = world.getGameTime() + 100;
+            return;
+        }
+        if (getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET) || getVillagerBrain().isPanicking()) return;
+        boolean hungry = getHealth() < getMaxHealth();
+        boolean rainBreak = world.isRaining() && !world.canSeeSky(blockPosition());
+        if ((hungry || rainBreak) && startCare(VillagerEntityMCA::canEat)) {
+            nextCare = world.getGameTime() + (hungry ? 200 : 1200);
+        } else if (hungry) {
+            heal(1);
+            nextCare = world.getGameTime() + 200;
+        }
+    }
+
+    private boolean startCare(Predicate<ItemStack> canUse) {
+        ItemStack held = getItemInHand(getDominantHand());
+        if (canUse.test(held)) {
+            startUsingItem(getDominantHand());
+            return true;
+        }
+        var bag = getInventory();
+        int slot = InventoryUtils.getFirstSlotContainingItem(bag, canUse);
+        if (slot < 0) return false;
+        ItemStack supply = bag.getItem(slot);
+        int equipmentSlot = slot;
+        if (!held.isEmpty() && supply.getCount() > 1) {
+            equipmentSlot = InventoryUtils.getFirstSlotContainingItem(bag, ItemStack::isEmpty);
+            if (equipmentSlot < 0) return false;
+        }
+        ItemStack serving = supply.split(1);
+        if (!held.isEmpty()) {
+            bag.setItem(equipmentSlot, held);
+            stowedCareSlot = equipmentSlot;
+            stowedCareEquipment = held;
+        }
+        setItemInHand(getDominantHand(), serving);
+        startUsingItem(getDominantHand());
+        return true;
+    }
+
+    @Override
+    protected void completeUsingItem() {
+        ItemStack stack = getUseItem();
+        FoodProperties food = stack.get(DataComponents.FOOD);
+        boolean heals = canEat(stack, food);
+        super.completeUsingItem();
+        if (!level().isClientSide() && heals) heal(food.nutrition());
     }
 
     @Override
@@ -1783,7 +1954,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     @Override
     public void die(DamageSource cause) {
         if (dead || isRemoved()) return;
-        if (com.ancientkira.mca.server.VillageWarfare.simulateDeath(this)) return;
+        if (!cause.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            if (com.ancientkira.mca.server.VillageWarfare.simulateDeath(this)) return;
+            if (com.ancientkira.mca.compat.SickenedCompat.onDeath(this, cause)) return;
+        }
+        com.ancientkira.mca.server.WaterBucketClutch.cleanupOnDeath(this);
         com.ancientkira.mca.server.VillagerHangouts.cancelAppointment(this);
         com.ancientkira.mca.server.PillagerRaids.onDeath(this, cause);
         // deselect equipment as this messes with MobEntities equipment dropping
@@ -1830,15 +2005,27 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     @Override
     public boolean teleportTo(ServerLevel destination, double x, double y, double z,
                               java.util.Set<net.minecraft.world.entity.Relative> relatives, float yaw, float pitch, boolean force) {
+        if (!level().isClientSide() && isSleeping()) {
+            stopSleeping();
+        }
         // Cross-dimension teleportation copies this entity's data to a new entity.
         if (destination != level() && canTeleport(level(), destination)) rescueFromKidnapping();
         boolean teleported = super.teleportTo(destination, x, y, z, relatives, yaw, pitch, force);
-        if (teleported) rescueFromKidnapping();
+        if (teleported) {
+            rescueFromKidnapping();
+            if (getPose() == Pose.SLEEPING) {
+                setPose(Pose.STANDING);
+            }
+            clearSleepingPos();
+        }
         return teleported;
     }
 
     @Override
     public void teleportTo(double destX, double destY, double destZ) {
+        if (!level().isClientSide() && isSleeping()) {
+            stopSleeping();
+        }
         rescueFromKidnapping();
         if (isPassenger()) {
             Entity rootVehicle = getRootVehicle();
@@ -1849,6 +2036,10 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
 
         super.teleportTo(destX, destY, destZ);
+        if (getPose() == Pose.SLEEPING) {
+            setPose(Pose.STANDING);
+        }
+        clearSleepingPos();
     }
 
     @Override
@@ -2163,6 +2354,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             case Status.MCA_VILLAGER_SCREAM -> com.ancientkira.mca.ClientProxy.playVillagerScream(this);
             case Status.MCA_VILLAGER_HURT -> com.ancientkira.mca.ClientProxy.playVillagerHurt(this);
             case Status.MCA_VILLAGER_GREETING -> com.ancientkira.mca.ClientProxy.playVillagerGreeting(this);
+            case Status.MCA_VILLAGER_WELCOME_BACK -> com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), false);
+            case Status.MCA_VILLAGER_GREETING_RELATIVE -> com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), true);
             default -> super.handleEntityEvent(id);
         }
     }
@@ -2178,10 +2371,26 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         boolean convertingToZombieVillager = !isRemoved() && type.equals(EntityType.ZOMBIE_VILLAGER);
         if (convertingToZombieVillager) {
             residency.leaveHome();
+            releasePoi(MemoryModuleType.HOME);
+            releasePoi(MemoryModuleType.JOB_SITE);
+            releasePoi(MemoryModuleType.POTENTIAL_JOB_SITE);
+            releasePoi(MemoryModuleType.MEETING_POINT);
         }
         EntityType<? extends Mob> convertedType = convertingToZombieVillager ? getGenetics().getGender().getZombieType() : type;
 
         UUID oldUuid = getUUID();
+        VillagerData savedVillagerData = getVillagerData();
+        int savedXp = getVillagerXp();
+        MerchantOffers savedOffers = getOffers().copy();
+        java.util.EnumMap<EquipmentSlot, ItemStack> savedEquipment = new java.util.EnumMap<>(EquipmentSlot.class);
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR || slot.getType() == EquipmentSlot.Type.HAND) {
+                ItemStack stack = getItemBySlot(slot);
+                if (!stack.isEmpty()) {
+                    savedEquipment.put(slot, stack.copy());
+                }
+            }
+        }
 
         return (T) super.convertTo((EntityType) convertedType, params, mob -> {
             ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
@@ -2193,10 +2402,10 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             if (mob instanceof ZombieVillager zombie) {
                 ServerLevel serverLevel = (ServerLevel) level();
                 zombie.finalizeSpawn(serverLevel, serverLevel.getCurrentDifficultyAt(zombie.blockPosition()), EntitySpawnReason.CONVERSION, new Zombie.ZombieGroupData(false, true));
-                zombie.setVillagerData(getVillagerData());
+                zombie.setVillagerData(savedVillagerData);
                 zombie.setGossips(getGossips().copy());
-                zombie.setTradeOffers(getOffers().copy());
-                zombie.setVillagerXp(getVillagerXp());
+                zombie.setTradeOffers(savedOffers);
+                zombie.setVillagerXp(savedXp);
                 zombie.setUUID(oldUuid);
                 zombie.setPersistenceRequired();
 
@@ -2205,6 +2414,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
             if (mob instanceof ZombieVillagerEntityMCA zombie) {
                 zombie.setInventory(inventory);
+                for (var entry : savedEquipment.entrySet()) {
+                    zombie.setItemSlot(entry.getKey(), entry.getValue().copy());
+                }
+                zombie.setVillagerData(savedVillagerData);
+                zombie.setVillagerXp(savedXp);
             }
 
             this.discard();
@@ -2213,8 +2427,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public void readAdditionalSaveData(ValueInput input) {
+        Optional<Player> followingPlayer = this.brain != null ? getMCABrain().getMemoryInternal(MemoryModuleTypeMCA.PLAYER_FOLLOWING) : Optional.empty();
+        Optional<Boolean> staying = this.brain != null ? getMCABrain().getMemoryInternal(MemoryModuleTypeMCA.STAYING) : Optional.empty();
         CompoundTag nbt = readMcaSaveData(input);
         super.readAdditionalSaveData(input);
+        // Persisted MCA villagers must stay persistent even when an older save lacks the flag.
+        setPersistenceRequired();
 
         // Profession eggs supply partial entity data after finalizeSpawn. Preserve generated
         // appearance for missing keys, while honoring explicit saved/editor values.
@@ -2225,6 +2443,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             trackedData.put(key, java.util.Objects.requireNonNull(nbt.get(key)).copy());
         }
         getTypeDataManager().load(this, trackedData);
+        if (followingPlayer.isPresent() || staying.isPresent()) {
+            followingPlayer.ifPresent(player -> getMCABrain().setMemory(MemoryModuleTypeMCA.PLAYER_FOLLOWING, player));
+            staying.ifPresent(stay -> getMCABrain().setMemory(MemoryModuleTypeMCA.STAYING, stay));
+            if (level() instanceof ServerLevel serverLevel) {
+                refreshBrain(serverLevel);
+            }
+        }
         hangoutState = nbt.getCompound("Hangout").map(CompoundTag::copy).orElseGet(CompoundTag::new);
         miningWorkState = nbt.getCompound("MiningWork").map(CompoundTag::copy).orElseGet(CompoundTag::new);
         traderLlamaCount = Math.max(0, Math.min(2, nbt.getIntOr("TraderLlamaCount", 0)));
@@ -2415,6 +2640,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             var trident=new net.minecraft.world.entity.projectile.arrow.ThrownTrident(serverLevel,this,thrownItem);
             trident.pickup=AbstractArrow.Pickup.DISALLOWED;
             trident.addTag("mca_archer_trident");
+            recordArcherTarget(trident, target);
             double xd=target.getX()-trident.getX(),zd=target.getZ()-trident.getZ();
             double horizontal=Math.sqrt(xd*xd+zd*zd);
             double yd=getFriendlyArrowAimY(target)-trident.getY();
@@ -2445,6 +2671,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (weaponStack.getItem() instanceof BowItem) {
             ItemStack projectile = this.getProjectile(weaponStack);
             AbstractArrow arrowEntity = ProjectileUtil.getMobArrow(this, projectile, pullProgress, weaponStack);
+            recordArcherTarget(arrowEntity, target);
             double xd = target.getX() - arrowEntity.getX();
             double zd = target.getZ() - arrowEntity.getZ();
             double distanceToTarget = Math.sqrt(xd * xd + zd * zd);
@@ -2466,6 +2693,41 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             );
             this.playSound(SoundEvents.SKELETON_SHOOT, 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
         }
+    }
+
+    public void recordArcherTarget(Projectile projectile, LivingEntity target) {
+        if (getProfession() == ProfessionsMCA.ARCHER) {
+            projectile.addTag("mca_archer_target:" + target.getUUID());
+        }
+    }
+
+    public boolean protectsOutlawRelative(LivingEntity target) {
+        return isGuard() && level() instanceof ServerLevel && target instanceof VillagerEntityMCA outlaw
+                && outlaw.getProfession() == ProfessionsMCA.OUTLAW && RaiderSocial.isFamily(this, outlaw);
+    }
+
+    public void apologizeForStrayShot(Projectile projectile, LivingEntity victim) {
+        if (!isAlive() || isHostile() || victim == this || !(victim instanceof Villager)
+                || projectile.entityTags().contains("mca_archer_target:" + victim.getUUID())
+                || projectile.entityTags().stream().noneMatch(tag -> tag.startsWith("mca_archer_target:"))) return;
+
+        var family = getRelationships().getFamilyEntry();
+        UUID victimId = victim.getUUID();
+        String relationship;
+        if (family.getRelationshipState().isMarried() && family.partner().equals(victimId)) {
+            relationship = ".spouse";
+        } else if (family.isParent(victimId)) {
+            relationship = ".parent";
+        } else if (family.getRoot().getOrEmpty(victimId).filter(child -> child.isParent(getUUID())).isPresent()) {
+            relationship = ".child";
+        } else if (RaiderSocial.isFamily(this, victim)) {
+            relationship = ".relative";
+        } else {
+            if (victim instanceof VillagerEntityMCA person && person.isHostile()) return;
+            relationship = "";
+        }
+        if (!projectile.addTag("mca_archer_apologized_to:" + victimId)) return;
+        sendChatToAllAround(Component.translatable("mca.villager.archer_apology" + relationship, victim.getName()));
     }
 
     private static double getFriendlyArrowAimY(LivingEntity target) {

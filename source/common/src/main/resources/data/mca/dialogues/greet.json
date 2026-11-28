@@ -17,7 +17,7 @@
           ],
           "actions": {
             "next": "main",
-            "say": "greet.success",
+            "say": "greet.short.success",
             "positive": 4
           }
         },
@@ -47,7 +47,7 @@
           ],
           "actions": {
             "next": "main",
-            "say": "greet.fail",
+            "say": "greet.short.fail",
             "negative": 2
           }
         }
@@ -70,7 +70,7 @@
           ],
           "actions": {
             "next": "main",
-            "say": "greet.success",
+            "say": "greet.kind.success",
             "positive": 6
           }
         },
@@ -85,7 +85,7 @@
           ],
           "actions": {
             "next": "main",
-            "say": "greet.fail",
+            "say": "greet.kind.fail",
             "negative": 2
           }
         }
@@ -107,7 +107,6 @@
             }
           ],
           "actions": {
-            "next": "main",
             "say": "shake_hand.success",
             "positive": 3
           }
@@ -126,7 +125,6 @@
             }
           ],
           "actions": {
-            "next": "main",
             "say": "shake_hand.fail",
             "negative": 2
           }

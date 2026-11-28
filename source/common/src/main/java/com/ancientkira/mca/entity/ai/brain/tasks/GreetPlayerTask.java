@@ -84,6 +84,13 @@ public class GreetPlayerTask extends Behavior<VillagerEntityMCA> {
                     ? "welcomeFoe/" + (villager.getRandom().nextInt(2) + 1) : "welcome";
 
             villager.conversationManager.addMessage(new ConversationManager.PhraseText(player, phrase));
+            if (memories.getHearts() >= 0) {
+                boolean relative = Relationship.IS_RELATIVE.test(villager, player)
+                        || Relationship.IS_MARRIED.test(villager, player);
+                world.broadcastEntityEvent(villager, relative
+                        ? com.ancientkira.mca.entity.Status.MCA_VILLAGER_GREETING_RELATIVE
+                        : com.ancientkira.mca.entity.Status.MCA_VILLAGER_WELCOME_BACK);
+            }
         });
     }
 }

@@ -23,7 +23,10 @@ public class SkinLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
             villagerModel.applyBabySitting(villagerState);
         }
         if (getParentModel() instanceof com.ancientkira.mca.client.model.VillagerEntityModelMCA dancer
-                && state instanceof com.ancientkira.mca.client.render.VillagerRenderState danceState) dancer.applyDancePose(danceState);
+                && state instanceof com.ancientkira.mca.client.render.VillagerRenderState danceState
+                && !com.ancientkira.mca.compat.PunchyMovesCompat.isDancingWithEmote(danceState)) {
+            dancer.applyDancePose(danceState);
+        }
         com.ancientkira.mca.client.model.CrossbowPoseGuard.repair(getParentModel(), state);
         VillagerStateHolder.require(state).mca$setHumanoidModelPose(HumanoidModelPose.capture(getParentModel()));
     }

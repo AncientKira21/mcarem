@@ -201,10 +201,18 @@ public abstract class AbstractDynamicScreen extends Screen {
                 }
                 active = false;
             }
+            if ("gui.button.sitcushion".equals(apiButton.identifier())
+                    && !screen.getConstraints().contains(Constraint.RIDING)
+                    && !com.ancientkira.mca.entity.interaction.VillagerCommandHandler.hasCushionSupport()) {
+                active = false;
+                setTooltip(net.minecraft.client.gui.components.Tooltip.create(
+                        Component.translatable("gui.button.sitcushion.missing_mod")));
+            }
         }
 
         private static Component getButtonMessage(MCAButton apiButton, AbstractDynamicScreen screen) {
-            if ("gui.button.ridehorse".equals(apiButton.identifier())
+            if (("gui.button.ridehorse".equals(apiButton.identifier())
+                    || "gui.button.sitcushion".equals(apiButton.identifier()))
                     && screen.getConstraints().contains(Constraint.RIDING)) {
                 return Component.translatable("gui.button.dismount");
             }

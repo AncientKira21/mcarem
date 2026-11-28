@@ -27,19 +27,31 @@ public class VillageProcreationManager {
             return;
         }
 
-        // look for married women without baby
+        // look for married women without baby who actually share affection with their spouse
         PoolUtil.pick(village.getResidents(world), world.getRandom())
                 .filter(villager -> villager.getGenetics().getGender() == Gender.FEMALE)
+                .filter(villager -> !villager.getRelationships().isProcreating()
+                        && villager.getRelationships().mayProcreateAgain(world.getGameTime()))
+                .filter(villager -> villager.getRelationships().getPartner()
+                        .filter(VillagerEntityMCA.class::isInstance)
+                        .map(VillagerEntityMCA.class::cast)
+                        .filter(spouse -> villager.getVillagerBrain().getMemoriesForEntity(spouse.getUUID()).getHearts() >= 25)
+                        .isPresent())
                 .filter(villager -> world.getRandom().nextFloat() < 1.0 / (FamilyTree.get(world).getOrCreate(villager).getChildren().count() + 0.1))
-                .filter(villager -> villager.getRelationships().getPregnancy().tryStartGestation())
-                .ifPresent(villager ->
-                        villager.getRelationships().getPartner().ifPresent(spouse -> {
-                                    // tell everyone about it
-                                    if (Config.getInstance().villagerBirthNotification && spouse instanceof VillagerEntityMCA spouseVillager) {
-                                        village.broadCastMessage(world, "events.baby", villager, spouseVillager);
-                                    }
-                                }
-                        )
-                );
+                .ifPresent(villager -> {
+                    villager.getRelationships().startProcreating(world.getGameTime());
+                    villager.getRelationships().getPartner().ifPresent(spouse -> {
+                        world.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                                villager.getX(), villager.getY() + villager.getBbHeight() * 0.85, villager.getZ(),
+                                8, 0.4, 0.4, 0.4, 0.02);
+                        world.sendParticles(net.minecraft.core.particles.ParticleTypes.HEART,
+                                spouse.getX(), spouse.getY() + spouse.getBbHeight() * 0.85, spouse.getZ(),
+                                8, 0.4, 0.4, 0.4, 0.02);
+                        // tell everyone about it
+                        if (Config.getInstance().villagerBirthNotification && spouse instanceof VillagerEntityMCA spouseVillager) {
+                            village.broadCastMessage(world, "events.baby", villager, spouseVillager);
+                        }
+                    });
+                });
     }
 }

@@ -34,6 +34,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
     private Vec3 jumpStart;
     private BlockPos jumpLanding;
     private int jumpTick;
+    private Vec3 lastPathJumpPosition;
+    private BlockPos lastPathJumpNode;
+    private int lastPathJumpTick;
+    private int pathJumpAttempts;
     private boolean wasEscapingFluid;
     private Boolean previousRoadRules;
     private BlockPos blindStep;
@@ -200,7 +204,10 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         if (stepBackFromEdge()) return;
         if (path != null && !path.isDone() && !mob.onClimbable() && !mob.isInWater()) {
             BlockPos next = path.getNextNode().asBlockPos();
-            boolean avoidWater = !UnderwaterNavigation.canEnterVillageWater(mob);
+            boolean combatWaterPursuit = UnderwaterNavigation.combatWaterPursuit(mob);
+            boolean hotTubWaterRoute = mob instanceof VillagerEntityMCA person
+                    && com.ancientkira.mca.entity.ai.brain.tasks.HotTubTask.isUsingHotTubRoute(person);
+            boolean avoidWater = !UnderwaterNavigation.canEnterVillageWater(mob) && !combatWaterPursuit && !hotTubWaterRoute;
             if (TerrainSafety.dangerousEdge(level, next, avoidWater) && !TerrainSafety.dangerousEdge(level, mob.blockPosition(), avoidWater)
                     || level.getFluidState(next).is(FluidTags.LAVA)
                     || level.getFluidState(next.below()).is(FluidTags.LAVA)
@@ -220,8 +227,34 @@ public class MCAGroundPathNavigation extends GroundPathNavigation {
         }
     }
 
+    public boolean canJumpAlongPath() {
+        if (path == null || path.isDone() || !mob.onGround() || mob.isInLiquid() || mob.onClimbable()) return true;
+        var box = mob.getBoundingBox();
+        var headroom = new net.minecraft.world.phys.AABB(box.minX, box.maxY, box.minZ,
+                box.maxX, box.maxY + 0.4, box.maxZ);
+        BlockPos nextNode = path.getNextNode().asBlockPos();
+        boolean sameJump = nextNode.equals(lastPathJumpNode) && mob.tickCount - lastPathJumpTick < 40
+                && mob.position().distanceToSqr(lastPathJumpPosition) < 0.09;
+        if (!sameJump) pathJumpAttempts = 0;
+        if (pathJumpAttempts < 2 && level.noBlockCollision(mob, headroom)) {
+            lastPathJumpPosition = mob.position();
+            lastPathJumpNode = nextNode;
+            lastPathJumpTick = mob.tickCount;
+            pathJumpAttempts++;
+            return true;
+        }
+        stop();
+        mob.getBrain().eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.PATH);
+        mob.getBrain().eraseMemory(net.minecraft.world.entity.ai.memory.MemoryModuleType.WALK_TARGET);
+        mob.getMoveControl().setWantedPosition(mob.getX(), mob.getY(), mob.getZ(), 0);
+        return false;
+    }
+
     private boolean stepBackFromEdge() {
-        if (UnderwaterNavigation.canEnterVillageWater(mob) || !mob.onGround() || mob.onClimbable() || mob.isInWater() || mob.isPassenger()
+        if (UnderwaterNavigation.canEnterVillageWater(mob) || UnderwaterNavigation.combatWaterPursuit(mob)
+                || mob instanceof VillagerEntityMCA person
+                    && com.ancientkira.mca.entity.ai.brain.tasks.HotTubTask.isUsingHotTubRoute(person)
+                || !mob.onGround() || mob.onClimbable() || mob.isInWater() || mob.isPassenger()
                 || !TerrainSafety.dangerousEdge(level, mob.blockPosition())) return false;
         BlockPos feet = mob.blockPosition();
         for (Direction direction : Direction.Plane.HORIZONTAL) {

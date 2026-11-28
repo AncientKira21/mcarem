@@ -103,6 +103,8 @@ public enum Constraint implements BiPredicate<VillagerLike<?>, ServerPlayer> {
     MONARCH("monarch", (villager, player) -> isRankAtLeast(villager, player, Rank.MONARCH)),
     NOT_MONARCH("!monarch", (villager, player) -> !isRankAtLeast(villager, player, Rank.MONARCH)),
 
+    ADOPT_ALLOWED("adopt_allowed", (villager, player) -> villager instanceof com.ancientkira.mca.entity.VillagerEntityMCA child
+            && com.ancientkira.mca.server.AdoptionEffects.canAdopt(child, player)),
     ORPHAN("orphan", Relationship.IS_ORPHAN.asConstraint()),
     NOT_ORPHAN("!orphan", Relationship.IS_ORPHAN.negate().asConstraint()),
 
@@ -128,7 +130,16 @@ public enum Constraint implements BiPredicate<VillagerLike<?>, ServerPlayer> {
     NOT_HIT_BY("!hit_by", (villager, player) -> !HIT_BY.test(villager, player)),
 
     RIDING("riding", (villager, player) -> villager.asEntity().isPassenger()),
-    NOT_RIDING("!riding", (villager, player) -> !villager.asEntity().isPassenger());
+    NOT_RIDING("!riding", (villager, player) -> !villager.asEntity().isPassenger()),
+
+    CAN_BREAKUP("can_breakup", (villager, player) -> {
+        if (!(villager instanceof VillagerEntityMCA person) || player == null) return false;
+        if (!person.getRelationships().isMarried() || Relationship.IS_MARRIED.test(person, player.getUUID())) return false;
+        boolean creativeCheats = com.ancientkira.mca.util.McaPermissions.cheats(player) && player.isCreative();
+        boolean rankEnough = person.getResidency().getHomeVillage()
+                .filter(village -> Tasks.getRank(village, player).isAtLeast(Rank.NOBLE)).isPresent();
+        return creativeCheats || rankEnough;
+    });
 
     public static final Map<String, Constraint> REGISTRY = Stream.of(values()).collect(Collectors.toMap(a -> a.id, Function.identity()));
     private final String id;

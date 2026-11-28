@@ -35,6 +35,9 @@ public final class VillageHelp {
                 guard.getBrain().setActiveActivityIfPossible(Activity.FIGHT);
                 guard.setTarget(offender);
                 guard.getLookControl().setLookAt(offender, 30, 30);
+            } else if (defender instanceof net.minecraft.world.entity.monster.piglin.Piglin piglin
+                    && OverworldPiglins.resident(piglin)) {
+                OverworldPiglins.alert(piglin, offender);
             } else if (defender instanceof IronGolem golem) {
                 if (GolemAllies.raider(golem) || HostileGolemCompat.hostile(golem) || golem.getTarget() != null) continue;
                 golem.setTarget(offender);

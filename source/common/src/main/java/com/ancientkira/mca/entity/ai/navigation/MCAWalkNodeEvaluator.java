@@ -32,6 +32,8 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     private boolean roadsOnly;
     private boolean oceanFloorWalking;
     private boolean villageWaterRoutes;
+    private boolean combatWaterRoutes;
+    private boolean hotTubWaterRoute;
     private final Long2BooleanMap roadCache = new Long2BooleanOpenHashMap();
 
     public void configureRoads(Village village, BlockPos start, Set<BlockPos> targets, boolean roadsOnly) {
@@ -53,6 +55,9 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     @Override
     public Node getStart() {
         villageWaterRoutes = UnderwaterNavigation.canEnterVillageWater(this.mob);
+        combatWaterRoutes = UnderwaterNavigation.combatWaterPursuit(this.mob);
+        hotTubWaterRoute = this.mob instanceof com.ancientkira.mca.entity.VillagerEntityMCA person
+                && com.ancientkira.mca.entity.ai.brain.tasks.HotTubTask.isUsingHotTubRoute(person);
         oceanFloorWalking = this.mob instanceof com.ancientkira.mca.entity.VillagerEntityMCA person && UnderwaterNavigation.floorWalking(person);
         if (oceanFloorWalking) {
             BlockPos.MutableBlockPos floor = this.mob.blockPosition().mutable();
@@ -235,10 +240,26 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         BlockPos pos = new BlockPos(x, y, z);
         if (isClimbable(context, x, y, z)) return PathType.WALKABLE;
         PathType type = super.getPathType(context, x, y, z);
-        if (villageWaterRoutes && type == PathType.WATER && TerrainSafety.solidFloor(context.level(), pos)) return PathType.WALKABLE;
+        var stateAt = context.getBlockState(pos);
+        var stateBelow = context.getBlockState(pos.below());
+        if (stateAt.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
+                && stateAt.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)) {
+            return PathType.BLOCKED;
+        }
+        if (stateBelow.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock
+                && stateBelow.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.OPEN)
+                && !stateBelow.is(BlockTags.CLIMBABLE)) {
+            return PathType.BLOCKED;
+        }
+        if (type == PathType.DOOR_OPEN && !TerrainSafety.solidFloor(context.level(), pos)) {
+            return PathType.BLOCKED;
+        }
+        if ((villageWaterRoutes || combatWaterRoutes || hotTubWaterRoute) && type == PathType.WATER
+                && (combatWaterRoutes || TerrainSafety.solidFloor(context.level(), pos))) return PathType.WALKABLE;
         if (TrapdoorNavigation.canOpen(context.level(),pos)) return PathType.WALKABLE;
         // Movement controls also query this evaluator after done() has cleared its mob.
-        boolean avoidWater = !villageWaterRoutes && !context.level().getFluidState(context.mobPosition()).is(FluidTags.WATER);
+        boolean allowWater = villageWaterRoutes || combatWaterRoutes || context.level().getFluidState(context.mobPosition()).is(FluidTags.WATER);
+        boolean avoidWater = !allowWater;
         if (type == PathType.LAVA
                 || avoidWater && type == PathType.WATER) return PathType.BLOCKED;
         // A villager already beside a hazard must be able to follow dry tiles out.
@@ -303,7 +324,22 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
             return node;
         }
 
-        return shouldCheckBlockClearance(node.type) && !hasBlockClearance(node) ? null : node;
+        if (shouldCheckBlockClearance(node.type) && !hasBlockClearance(node)) return null;
+        if (node.type == PathType.WALKABLE && blockPathTypeCurrent == PathType.WALKABLE
+                && !hasJumpHeadroom(node, nodeHeight, travelDirection)) return null;
+        return node;
+    }
+
+    private boolean hasJumpHeadroom(Node landing, double takeoffY, Direction travelDirection) {
+        AABB landingBox = getMobBoxAt(landing);
+        double rise = landingBox.minY - FLOOR_EPSILON - takeoffY;
+        if (rise <= this.mob.maxUpStep()) return true;
+
+        // A clear landing does not guarantee enough room to rise under a doorway or overhang.
+        AABB aboveTakeoff = landingBox.move(-travelDirection.getStepX(), 0, -travelDirection.getStepZ());
+        double standingHead = aboveTakeoff.maxY - rise;
+        return hasExactBlockClearance(new AABB(aboveTakeoff.minX, standingHead, aboveTakeoff.minZ,
+                aboveTakeoff.maxX, aboveTakeoff.maxY, aboveTakeoff.maxZ));
     }
 
     private static boolean shouldCheckBlockClearance(PathType type) {

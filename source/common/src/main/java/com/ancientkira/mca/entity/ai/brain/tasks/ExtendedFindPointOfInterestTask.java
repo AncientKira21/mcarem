@@ -100,10 +100,11 @@ public class ExtendedFindPointOfInterestTask extends Behavior<VillagerEntityMCA>
         if (this.targetMemoryModuleType == MemoryModuleType.HOME) {
             searchOrigin = getPreferredBedSearchOrigin(serverWorld, villager);
         }
-        Set<Pair<Holder<PoiType>, BlockPos>> set = pointOfInterestStorage.findAllClosestFirstWithType(this.poiType, predicate, searchOrigin, POI_SORTING_RADIUS, PoiManager.Occupancy.HAS_SPACE).limit(MAX_POSITIONS_PER_RUN).collect(Collectors.toSet());
-        if (set.isEmpty() && !searchOrigin.equals(villager.blockPosition())) {
-            set = pointOfInterestStorage.findAllClosestFirstWithType(this.poiType, predicate, villager.blockPosition(), POI_SORTING_RADIUS, PoiManager.Occupancy.HAS_SPACE).limit(MAX_POSITIONS_PER_RUN).collect(Collectors.toSet());
+        java.util.List<Pair<Holder<PoiType>, BlockPos>> candidateList = pointOfInterestStorage.findAllClosestFirstWithType(this.poiType, predicate, searchOrigin, POI_SORTING_RADIUS, PoiManager.Occupancy.HAS_SPACE).limit(MAX_POSITIONS_PER_RUN).toList();
+        if (candidateList.isEmpty() && !searchOrigin.equals(villager.blockPosition())) {
+            candidateList = pointOfInterestStorage.findAllClosestFirstWithType(this.poiType, predicate, villager.blockPosition(), POI_SORTING_RADIUS, PoiManager.Occupancy.HAS_SPACE).limit(MAX_POSITIONS_PER_RUN).toList();
         }
+        Set<Pair<Holder<PoiType>, BlockPos>> set = new java.util.LinkedHashSet<>(candidateList);
         Path path = findPathToPois(villager, set);
         if (path != null && path.canReach()) {
             BlockPos blockPos2 = path.getTarget();
@@ -119,8 +120,9 @@ public class ExtendedFindPointOfInterestTask extends Behavior<VillagerEntityMCA>
                 onFinish.accept(villager);
             });
         } else {
-            for (Pair<Holder<PoiType>, BlockPos> blockPos2 : set) {
-                this.foundPositionsToExpiry.computeIfAbsent(blockPos2.getSecond().asLong(), m -> new RetryMarker(villager.level().getRandom(), l));
+            // Only back off if candidate list was not empty but truly unreachable, retry closest sooner
+            for (Pair<Holder<PoiType>, BlockPos> candidate : candidateList) {
+                this.foundPositionsToExpiry.computeIfAbsent(candidate.getSecond().asLong(), m -> new RetryMarker(villager.level().getRandom(), l));
             }
         }
     }

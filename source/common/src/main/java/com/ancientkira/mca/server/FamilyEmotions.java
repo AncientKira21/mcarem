@@ -71,11 +71,16 @@ public final class FamilyEmotions {
         int mood=state(data,time);person.setTrackedValue(VillagerLike.FAMILY_MOOD,mood);
         if(mood!=0)person.getVillagerBrain().setMoodValue(mood==1?-15:15);
         boolean hugging=data.getLongOr("hugUntil",0L)>time;
+        if(isOrdered(person)){
+            if(hugging){data.remove("hugUntil");data.remove("hugPartner");person.setTrackedValue(VillagerLike.FAMILY_HUG,false);}
+            return;
+        }
         person.setTrackedValue(VillagerLike.FAMILY_HUG,hugging);
         if(hugging){
             var partner=hugPartner(person,level);
             if(partner!=null && partner.isAlive() && person.distanceToSqr(partner)<1.44
-                    && !person.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET))holdHug(person,partner);
+                    && !person.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET)
+                    && !(partner instanceof VillagerEntityMCA other && isOrdered(other)))holdHug(person,partner);
             else {data.remove("hugUntil");data.remove("hugPartner");person.setTrackedValue(VillagerLike.FAMILY_HUG,false);}
             return;
         }
@@ -87,9 +92,11 @@ public final class FamilyEmotions {
             if(relative instanceof VillagerEntityMCA other && (other.isSleeping() || other.isPassenger()
                     || other.getInteractions().getInteractingPlayer().isPresent()
                     || other.getRelationships().getFamilyEntry().familyEmotions().getLongOr("hugUntil",0L)>time
-                    || other.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET)))continue;
+                    || other.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET)
+                    || isOrdered(other)))continue;
             if(person.getBrain().hasMemoryValue(net.minecraft.world.entity.ai.memory.MemoryModuleType.ATTACK_TARGET)
-                    || person.isSleeping() || person.isPassenger() || person.getInteractions().getInteractingPlayer().isPresent())return;
+                    || person.isSleeping() || person.isPassenger() || person.getInteractions().getInteractingPlayer().isPresent()
+                    || isOrdered(person))return;
             if(person.distanceToSqr(relative)>.81 || !person.hasLineOfSight(relative)){
                 if(person.distanceToSqr(relative)<32*32)person.getNavigation().moveTo(relative,0.65);
                 return;
@@ -122,5 +129,11 @@ public final class FamilyEmotions {
         float yaw=(float)Math.toDegrees(Math.atan2(partner.getX()-person.getX(),partner.getZ()-person.getZ()))*-1;
         person.setYRot(yaw);person.setYBodyRot(yaw);person.setYHeadRot(yaw);
         person.getLookControl().setLookAt(partner,30,30);
+    }
+    public static boolean isOrdered(VillagerEntityMCA person) {
+        return person.getBrain().hasMemoryValue(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.STAYING)
+                || person.getBrain().hasMemoryValue(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.PLAYER_FOLLOWING)
+                || person.getVillagerBrain().getMoveState() == com.ancientkira.mca.entity.ai.MoveState.STAY
+                || person.getVillagerBrain().getMoveState() == com.ancientkira.mca.entity.ai.MoveState.FOLLOW;
     }
 }

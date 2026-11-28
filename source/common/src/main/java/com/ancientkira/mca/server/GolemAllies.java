@@ -82,6 +82,13 @@ public final class GolemAllies {
     public static void tick(IronGolem golem) {
         if (!(golem.level() instanceof ServerLevel world) || golem.isNoAi()) return;
         if (VillageWarfare.knockedOut(golem)) return;
+        var anger = golem.getPersistentAngerTarget();
+        if (OverworldPiglins.blocksAttack(golem, golem.getTarget())
+                || OverworldPiglins.blocksAttack(golem, golem.getLastHurtByMob())
+                || anger != null && OverworldPiglins.blocksAttack(golem, anger.getEntity(world, LivingEntity.class))) {
+            golem.stopBeingAngry();
+            golem.getNavigation().stop();
+        }
         if (golem.getTarget()!=null && VillageWarfare.combatRelation(golem,golem.getTarget()).filter(enemy->!enemy).isPresent()) {
             golem.setTarget(null);golem.stopBeingAngry();golem.setLastHurtByMob(null);
         }

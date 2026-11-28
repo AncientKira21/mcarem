@@ -82,7 +82,11 @@ public class ZombieVillagerFactory {
         }
 
         ZombieVillagerEntityMCA build = build(reason);
+        VillagerData intendedData = build.getVillagerData();
         WorldUtils.spawnEntity(world, build, reason);
+        if (profession.isPresent() || type.isPresent() || level.isPresent()) {
+            build.setVillagerData(intendedData);
+        }
         return build;
     }
 

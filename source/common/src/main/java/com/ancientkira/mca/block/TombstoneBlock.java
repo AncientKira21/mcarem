@@ -421,6 +421,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
                             villager.getBrain().eraseMemory(MemoryModuleTypeMCA.LAST_GRIEVE);
                             villager.getBrain().eraseMemory(MemoryModuleTypeMCA.MOURNING_SITE);
                             villager.getBrain().eraseMemory(MemoryModuleTypeMCA.MOURNING_POSITION);
+                            villager.getBrain().eraseMemory(MemoryModuleTypeMCA.MOURNING_POSITION);
                             villager.getBrain().eraseMemory(MemoryModuleType.PATH);
                             villager.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
                             villager.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);

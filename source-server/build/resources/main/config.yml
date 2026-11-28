@@ -1,0 +1,18 @@
+# MCA Lite (Paper Server-Only Port)
+plugin-display-name: "MCA Lite"
+marriage-hearts-requirement: 100
+engagement-hearts-requirement: 50
+baby-grow-up-ticks: 12000
+child-grow-up-ticks: 24000
+enable-corpses: false
+enable-chicken-jockey: true
+enable-spider-jockey: true
+enable-custom-recipes: true
+default-policies:
+  allow-outlaw-pardon: false
+  allow-horse-borrowing: false
+  automatic-guards: false
+  clutch-override: false
+  ignore-bed-capacity: false
+  disable-grave-mourning: false
+  disable-tax-mourning: false

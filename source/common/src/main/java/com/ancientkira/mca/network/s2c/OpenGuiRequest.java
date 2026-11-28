@@ -54,5 +54,6 @@ public record OpenGuiRequest(int gui, int villager) implements HandleablePayload
         COMB,
         CLOSE,
         VILLAGER_REVIVER,
+        NATIVE_VILLAGER_EDITOR,
     }
 }

@@ -11,11 +11,13 @@ import com.ancientkira.mca.entity.ai.relationship.RelationshipState;
 import com.ancientkira.mca.network.Network;
 import com.ancientkira.mca.network.c2s.*;
 import com.ancientkira.mca.resources.data.Analysis;
+import com.ancientkira.mca.client.resources.Icon;
 import com.ancientkira.mca.resources.data.dialogue.Question;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -34,6 +36,7 @@ public class InteractScreen extends AbstractDynamicScreen {
     private final VillagerLike<?> villager;
     private final Player player = Objects.requireNonNull(Minecraft.getInstance().player);
     private boolean inGiftMode;
+    private boolean talkOpen;
     private int timeSinceLastClick;
     private String father;
     private String mother;
@@ -105,6 +108,7 @@ public class InteractScreen extends AbstractDynamicScreen {
 
         drawIcons(context);
         drawTextPopups(context);
+        drawDialogue(context);
     }
 
     @Override
@@ -121,12 +125,13 @@ public class InteractScreen extends AbstractDynamicScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        super.mouseClicked(event, doubleClick);
+        if (super.mouseClicked(event, doubleClick)) return true;
 
         // Dialog
-        if (event.button() == 0 && dialogAnswerHover != null && dialogQuestionText != null) {
-            //todo double click (Likely fixable via using a different event -- 7.4.0)
+        if (talkOpen && event.button() == 0 && dialogAnswerHover != null && dialogQuestionText != null) {
             Network.sendToServer(new InteractionDialogueMessage(villager.asEntity().getUUID(), dialogQuestionId, dialogAnswerHover));
+            dialogAnswerHover = null;
+            return true;
         }
 
         // Right mouse button
@@ -164,7 +169,16 @@ public class InteractScreen extends AbstractDynamicScreen {
             drawIcon(context, ICON_TEXTURES, marriageState.getIcon());
         }
 
-        drawIcon(context, ICON_TEXTURES, memory.getHearts() < 0 ? "blackHeart" : memory.getHearts() >= 100 ? "goldHeart" : "redHeart");
+        int hearts = memory.getHearts();
+        if (Math.abs((long) hearts) >= Memories.HEART_TIER_THRESHOLD) {
+            Icon icon = MCAScreens.getInstance().getIcon("redHeart");
+            Identifier sprite = Identifier.withDefaultNamespace(
+                    hearts > 0 ? "hud/heart/frozen_full" : "hud/heart/withered_full");
+            context.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, (int) (icon.x() / iconScale),
+                    (int) (icon.y() / iconScale), 16, 16);
+        } else {
+            drawIcon(context, ICON_TEXTURES, hearts < 0 ? "blackHeart" : hearts >= 100 ? "goldHeart" : "redHeart");
+        }
         // drawIcon(transform, "neutralEmerald");
         drawIcon(context, ICON_TEXTURES, "genes");
 
@@ -188,7 +202,7 @@ public class InteractScreen extends AbstractDynamicScreen {
         if (inGiftMode) {
             drawTooltip(context, Component.translatable("gui.interact.label.giveGift"), 10, 28);
         } else {
-            drawTooltip(context, villager.asEntity().getName(), 10, 28);
+            drawTooltip(context, Component.literal(com.ancientkira.mca.entity.FamilyNames.initialName(villager.asEntity())), 10, 28);
         }
 
         // Young villagers show both their age and the profession they can now practise.
@@ -242,7 +256,12 @@ public class InteractScreen extends AbstractDynamicScreen {
         //hearts
         if (hoveringOverIcon("redHeart")) {
             int hearts = brain.getMemoriesForPlayer(player).getHearts();
-            drawHoveringIconText(context, Component.literal(hearts + " hearts"), "redHeart");
+            Component label = hearts >= Memories.HEART_TIER_THRESHOLD
+                    ? Component.translatable("gui.interact.label.hearts_deep_bond").withStyle(ChatFormatting.AQUA)
+                    : hearts <= -Memories.HEART_TIER_THRESHOLD
+                    ? Component.translatable("gui.interact.label.hearts_resentment").withStyle(ChatFormatting.DARK_RED)
+                    : Component.translatable("gui.interact.label.hearts", hearts);
+            drawHoveringIconText(context, label, "redHeart");
         }
 
         //marriage status
@@ -297,8 +316,10 @@ public class InteractScreen extends AbstractDynamicScreen {
             drawHoveringIconText(context, lines, "analysis");
         }
 
-        //dialogue
-        if (dialogQuestionText != null) {
+    }
+
+    private void drawDialogue(GuiGraphicsExtractor context) {
+        if (dialogQuestionText != null && dialogAnswers != null) {
             //background
             context.fill(width / 2 - 85, height / 2 - 50 - 10 * dialogQuestionText.size(), width / 2 + 85,
                     height / 2 - 30 + 10 * dialogAnswers.size(), 0x77000000);
@@ -342,11 +363,13 @@ public class InteractScreen extends AbstractDynamicScreen {
     }
 
     public void setDialogue(String dialogue, List<String> answers) {
+        if (!talkOpen) return;
         dialogQuestionId = dialogue;
         dialogAnswers = answers;
     }
 
     public void setLastPhrase(Component questionText, boolean silent) {
+        if (!talkOpen) return;
         Component text;
         if (!silent) {
             text = villager.sendChatMessage(questionText, player);
@@ -354,6 +377,11 @@ public class InteractScreen extends AbstractDynamicScreen {
             text = villager.transformMessage(questionText);
         }
         dialogQuestionText = font.split(text, 160);
+    }
+
+    @Override
+    public void setLayout(String layout) {
+        if (!talkOpen) super.setLayout(layout);
     }
 
     @Override
@@ -376,6 +404,7 @@ public class InteractScreen extends AbstractDynamicScreen {
         } else if (id.equals("gui.button.familyTree")) {
             Minecraft.getInstance().setScreen(new FamilyTreeScreen(villager.asEntity().getUUID()));
         } else if (id.equals("gui.button.talk")) {
+            talkOpen = true;
             clearWidgets();
             Network.sendToServer(new InteractionDialogueInitMessage(villager.asEntity().getUUID()));
         } else if (id.equals("gui.button.work")) {

@@ -44,23 +44,75 @@ public final class PlayerBedClaims extends SavedData {
     public static boolean reserved(ServerLevel world, BlockPos pos) {
         return get(world).homes.containsValue(GlobalPos.of(world.dimension(), head(world, pos)));
     }
+
+    public static net.minecraft.world.entity.LivingEntity getBedOwner(ServerLevel world, BlockPos pos) {
+        BlockPos targetHead = head(world, pos);
+        for (var entity : world.getAllEntities()) {
+            if (entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA person && person.isAlive()) {
+                var home = person.getBrain().getMemoryInternal(MemoryModuleType.HOME);
+                if (home.isPresent() && world.dimension().equals(home.get().dimension())) {
+                    if (head(world, home.get().pos()).equals(targetHead)) {
+                        return person;
+                    }
+                }
+            } else if (entity instanceof net.minecraft.world.entity.monster.piglin.Piglin piglin && piglin.isAlive()) {
+                BlockPos piglinHome = com.ancientkira.mca.server.OverworldPiglins.getHome(piglin);
+                if (piglinHome != null && head(world, piglinHome).equals(targetHead)) {
+                    return piglin;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static UUID getBedOwnerUuid(ServerLevel world, BlockPos pos) {
+        net.minecraft.world.entity.LivingEntity owner = getBedOwner(world, pos);
+        if (owner != null) return owner.getUUID();
+        BlockPos targetHead = head(world, pos);
+        return com.ancientkira.mca.server.world.data.VillageManager.get(world).findNearestVillage(targetHead, 128)
+                .flatMap(village -> village.getResidentHomes().entrySet().stream()
+                        .filter(e -> head(world, BlockPos.of(e.getValue())).equals(targetHead))
+                        .map(Map.Entry::getKey)
+                        .findFirst())
+                .orElse(null);
+    }
+
+    public static boolean isBedOwnedByOther(ServerLevel world, BlockPos pos, UUID entityUuid) {
+        UUID ownerUuid = getBedOwnerUuid(world, pos);
+        return ownerUuid != null && (entityUuid == null || !ownerUuid.equals(entityUuid));
+    }
+    public static boolean release(ServerPlayer player, ServerLevel world, BlockPos pos) {
+        if (player.isSpectator() || !BedCompatibility.isBed(world.getBlockState(pos))) return false;
+        var claims = get(world);
+        if (!claims.homes.remove(player.getUUID(), GlobalPos.of(world.dimension(), head(world, pos)))) return false;
+        claims.setDirty();
+        return true;
+    }
+
+    static Map<Long, String> blueprintHomes(ServerLevel world, Village village) {
+        Map<Long, String> names = new HashMap<>();
+        get(world).homes.forEach((owner, home) -> {
+            if (!world.dimension().equals(home.dimension()) || village.getBuildingAt(home.pos()).isEmpty()
+                    || world.hasChunkAt(home.pos()) && !BedCompatibility.isBed(world.getBlockState(home.pos()))) return;
+            ServerPlayer online = world.getServer().getPlayerList().getPlayer(owner);
+            String name = online != null ? com.ancientkira.mca.entity.ai.Messenger.getName(online)
+                    : FamilyTree.get(world).getOrEmpty(owner).map(FamilyTreeNode::getName).orElse("");
+            if (!name.isBlank()) names.merge(home.pos().asLong(), name, (first, second) -> first + ", " + second);
+        });
+        return names;
+    }
+
     public static void claim(ServerPlayer player, ServerLevel world, BlockPos pos) {
         if (player.isSpectator() || !BedCompatibility.isBed(world.getBlockState(pos))) return;
         BlockPos bed = head(world, pos).immutable();
+        var bedState = world.getBlockState(bed);
+        if (!BedCompatibility.isBed(bedState) || bedState.getValue(BedBlock.OCCUPIED)) return;
+        if (getBedOwnerUuid(world, bed) != null) return;
+
         var claims = get(world);
         GlobalPos home = GlobalPos.of(world.dimension(), bed);
+        PlayerSaveData.get(player).getFamilyEntry();
         if (home.equals(claims.homes.put(player.getUUID(), home))) return;
         claims.setDirty();
-        for (var entity : world.getAllEntities()) {
-            if (entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA person) {
-                person.getBrain().getMemoryInternal(MemoryModuleType.HOME).filter(home::equals).ifPresent(old -> {
-                    person.releasePoi(MemoryModuleType.HOME);
-                    person.getBrain().eraseMemory(MemoryModuleType.HOME);
-                    person.getBrain().eraseMemory(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.FORCED_HOME);
-                    person.getNavigation().stop();
-                });
-                if (person.getSleepingPos().filter(bed::equals).isPresent()) person.stopSleeping();
-            }
-        }
     }
 }

@@ -60,7 +60,7 @@ public final class OnlineClothingCatalog {
         // The endpoint exposes no creation time. Each item/version waits two hours from first observation.
         for (int page = 0; page < 100; page++) {
             String query = "/v2/content/mca?whitelist=clothing&blacklist=invalid&filter_banned=true&filter_reported=true"
-                    + "&include_meta=true&parse_meta=true&order=date&descending=true&limit=500&offset=" + page * 500;
+                    + "&include_meta=true&parse_meta=true&order=date&descending=true&limit=100&offset=" + page * 100;
             try {
                 HttpRequest request = HttpRequest.newBuilder(URI.create(base + query)).timeout(Duration.ofSeconds(20))
                         .header("Accept", "application/json").GET().build();
@@ -96,7 +96,7 @@ public final class OnlineClothingCatalog {
                         // A broken upload must not stop otherwise valid outfits from loading.
                     }
                 }
-                if (rows.size() < 500) return result;
+                if (rows.size() < 100) return result;
             } catch (Exception error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 throw new java.util.concurrent.CompletionException(error);
@@ -105,7 +105,7 @@ public final class OnlineClothingCatalog {
         throw new IllegalStateException("Catalog exceeds paging limit");
     }
 
-    static String normalizeProfession(String value) {
+    public static String normalizeProfession(String value) {
         String name = value.strip().toLowerCase(java.util.Locale.ROOT);
         if (name.isEmpty()) return "";
         if (name.contains(".")) name = name.replaceFirst("\\.", ":");
@@ -126,8 +126,7 @@ public final class OnlineClothingCatalog {
             meta.addProperty("onlineAutomatic", true);
             meta.addProperty("onlineAuthor", candidate.author);
             meta.addProperty("onlineVersion", candidate.version);
-            meta.addProperty("onlineAvailableAfter", old != null && old.onlineAutomatic && old.onlineVersion == candidate.version
-                    ? old.onlineAvailableAfter : now + WAIT_MILLIS);
+            meta.addProperty("onlineAvailableAfter", 0L);
             float weight = candidate.author.equalsIgnoreCase(Config.getInstance().preferredOnlineClothingAuthor)
                     ? Math.max(1, Math.min(100, Config.getInstance().preferredOnlineClothingWeight)) : 1;
             meta.addProperty("chance", weight);

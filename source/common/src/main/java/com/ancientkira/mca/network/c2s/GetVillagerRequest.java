@@ -64,7 +64,12 @@ public record GetVillagerRequest(UUID id) implements HandleablePayload {
     @Override
     public void handleServer(ServerPlayer player) {
         Entity e = player.level().getEntity(id);
-        CompoundTag villagerData = getVillagerData(e);
+        if (e instanceof com.ancientkira.mca.entity.VillagerLike<?> villager) {
+            villager.getVillagerBrain().getMemoriesForPlayer(player);
+        }
+        CompoundTag villagerData = e instanceof net.minecraft.world.entity.Mob mob
+                && com.ancientkira.mca.server.NativeSocial.supportsEditor(mob)
+                ? com.ancientkira.mca.server.NativeSocial.editorData(player, mob) : getVillagerData(e);
         if (villagerData != null) {
             Network.sendToPlayer(new GetVillagerResponse(villagerData), player);
         }

@@ -63,7 +63,14 @@ public class InteractTask extends Behavior<VillagerEntityMCA> {
         Brain<?> brain = villager.getBrain();
 
         villager.getInteractions().getInteractingPlayer().ifPresentOrElse(player -> {
-            brain.setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(player, this.speedModifier, 2));
+            boolean staying = villager.getVillagerBrain().getMoveState() == com.ancientkira.mca.entity.ai.MoveState.STAY
+                    || brain.hasMemoryValue(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.STAYING);
+            if (staying) {
+                brain.eraseMemory(MemoryModuleType.WALK_TARGET);
+                villager.getNavigation().stop();
+            } else {
+                brain.setMemory(MemoryModuleType.WALK_TARGET, new WalkTarget(player, this.speedModifier, 2));
+            }
             brain.setMemory(MemoryModuleType.LOOK_TARGET, new EntityTracker(player, true));
         }, () -> {
             brain.eraseMemory(MemoryModuleType.WALK_TARGET);

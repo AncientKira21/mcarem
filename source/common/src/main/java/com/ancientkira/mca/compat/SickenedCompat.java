@@ -121,7 +121,7 @@ public final class SickenedCompat {
                 || attacker.getType().builtInRegistryHolder().is(net.minecraft.tags.EntityTypeTags.UNDEAD));
     }
     private static boolean normalCombatAttacker(Entity attacker) {
-        if (!(attacker instanceof Mob mob) || attacker.entityTags().contains(TAG)) return false;
+        if (!(attacker instanceof Mob mob) || sickenedAttacker(attacker)) return false;
         if (mob.getAttributes().hasAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE)
                 && mob.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE) > 0) return true;
         return mob instanceof net.minecraft.world.entity.monster.skeleton.AbstractSkeleton
@@ -131,21 +131,41 @@ public final class SickenedCompat {
                 || mob instanceof net.minecraft.world.entity.animal.equine.Llama
                 || mob instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon;
     }
-    /** Opposing undead factions retain MCA identity instead of using vanilla replacements. */
-    public static boolean onDeath(LivingEntity victim, DamageSource source) {
-        if (!enabled() || !(victim instanceof ZombieVillagerEntityMCA person)
-                || !(victim.level() instanceof ServerLevel world) || world.getDifficulty() != Difficulty.HARD) return false;
+    private static boolean witherExposure(DamageSource source, LivingEntity victim) {
         Entity attacker = source.getEntity();
-        boolean infected = attacker != null && attacker.entityTags().contains(TAG)
-                || source.is(DamageTypes.WITHER) || source.is(DamageTypes.WITHER_SKULL)
+        return source.is(DamageTypes.WITHER) || source.is(DamageTypes.WITHER_SKULL)
+                || source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull
                 || victim.hasEffect(MobEffects.WITHER) || attacker instanceof WitherSkeleton || attacker instanceof WitherBoss;
-        boolean wasSickened = person.entityTags().contains(TAG);
-        if (infected == wasSickened || !infected && !normalCombatAttacker(attacker)) return false;
-        var type = infected ? com.ancientkira.mca.registry.EntitiesMCA.SICKENED_PERSON
+    }
+
+    private static boolean sickenedAttacker(Entity attacker) {
+        if (attacker == null) return false;
+        return attacker instanceof WitherSkeleton || attacker.entityTags().contains(TAG)
+                || BuiltInRegistries.ENTITY_TYPE.getKey(attacker.getType()).getPath().startsWith("sickened_");
+    }
+
+    /** Preserve MCA identity during the optional mod's lethal conversions. */
+    public static boolean onDeath(LivingEntity victim, DamageSource source) {
+        if (!enabled() || !(victim.level() instanceof ServerLevel world)
+                || !(victim instanceof VillagerLike<?>) || !(victim instanceof Mob mob) || victim.isRemoved()) return false;
+        Entity attacker = source.getEntity();
+        boolean wasSickened = victim.entityTags().contains(TAG);
+        boolean canCure = attacker instanceof net.minecraft.world.entity.player.Player
+                || attacker instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin
+                || attacker instanceof net.minecraft.world.entity.animal.golem.IronGolem
+                && !HostileGolemCompat.hostile(attacker);
+        boolean restore = wasSickened && canCure && !sickenedAttacker(attacker);
+        boolean infected = sickenedAttacker(attacker) || witherExposure(source, victim);
+        if (!restore && (world.getDifficulty() != Difficulty.HARD || infected == wasSickened
+                || !infected && !normalCombatAttacker(attacker))) return false;
+
+        EntityType<? extends Mob> type = restore ? EntityType.VILLAGER : infected
+                ? com.ancientkira.mca.registry.EntitiesMCA.SICKENED_PERSON
                 : com.ancientkira.mca.registry.EntitiesMCA.ZOMBIE_PERSON;
-        var converted = person.convertTo(type, ConversionParams.single(person, true, false), result -> {});
+        if (restore && victim instanceof VillagerEntityMCA) return false;
+        Mob converted = mob.convertTo(type, ConversionParams.single(mob, true, false), result -> {});
         if (converted == null) return false;
-        if (infected) mark(converted); else clear(converted);
+        if (infected && !restore) mark(converted); else clear(converted);
         converted.setHealth(converted.getMaxHealth());
         converted.removeEffect(MobEffects.WITHER);
         converted.removeEffect(MobEffects.STRENGTH);
@@ -158,9 +178,7 @@ public final class SickenedCompat {
                 || !(victim instanceof VillagerEntityMCA || victim instanceof Zombie)
                 || !(victim instanceof Mob mob))return;
         Entity attacker=source.getEntity();
-        boolean exposure=source.is(DamageTypes.WITHER) || source.is(DamageTypes.WITHER_SKULL) || victim.hasEffect(MobEffects.WITHER)
-                || attacker instanceof WitherSkeleton || attacker instanceof WitherBoss
-                || attacker!=null && attacker.entityTags().contains(TAG);
+        boolean exposure = witherExposure(source, victim) || sickenedAttacker(attacker);
         if(victim instanceof Zombie && mob.entityTags().contains(TAG) && undead(attacker) && !exposure) {
             if(zombieOverride(mob)==0 && InfectionRules.roll(mob))zombieOverride(mob,.001F);
             return;

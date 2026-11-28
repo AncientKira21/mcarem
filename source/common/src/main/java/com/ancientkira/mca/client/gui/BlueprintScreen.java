@@ -579,7 +579,8 @@ public class BlueprintScreen extends ExtendedScreen {
                 bx = sideControlX;
                 by = height / 2 - 56;
                 if (page.equals("advanced")) {
-                    MutableComponent text = Component.translatable("gui.blueprint.autoScan");
+                    MutableComponent text = Component.translatable("gui.blueprint.autoScan")
+                            .append(": ").append(village.isAutoScan() ? "ON" : "OFF");
                     text.withStyle(village.isAutoScan() ? ChatFormatting.GREEN : ChatFormatting.GRAY);
                     addRenderableWidget(new TooltipButtonWidget(bx, by, 132, 20, text,
                             Component.translatable("gui.blueprint.autoScan.tooltip"), b -> {
@@ -645,7 +646,15 @@ public class BlueprintScreen extends ExtendedScreen {
                     removeBuildingButton = addRenderableWidget(new ButtonWidget(bx, by, 132, 20,
                             Component.translatable("gui.blueprint.removeBuilding"), b -> Network.sendToServer(
                             new ReportBuildingMessage(ReportBuildingMessage.Action.REMOVE))));
-                    by += 44;
+                    by += 22;
+                    MutableComponent mainAutoScanText = Component.translatable("gui.blueprint.autoScan")
+                            .append(": ").append(village.isAutoScan() ? "ON" : "OFF");
+                    mainAutoScanText.withStyle(village.isAutoScan() ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+                    addRenderableWidget(new TooltipButtonWidget(bx, by, 132, 20, mainAutoScanText,
+                            Component.translatable("gui.blueprint.autoScan.tooltip"), b -> {
+                        Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.AUTO_SCAN));
+                    }));
+                    by += 22;
                     addRenderableWidget(new ButtonWidget(bx, by, 132, 20,
                             Component.translatable("gui.blueprint.advanced"), b -> setPage("advanced")));
                 }
@@ -797,20 +806,22 @@ public class BlueprintScreen extends ExtendedScreen {
             case "policies": {
                 boolean privileged=cheatsEnabled();
                 boolean creativeCheats=privileged && minecraft.player.isCreative();
-                String[] keys={"beds","graves","taxes","guards","clutches"};
-                boolean[] values={village.isIgnoreBedCapacity(),village.isGraveMourningDisabled(),village.isTaxMourningDisabled(),village.isAutomaticGuards(),village.isClutchOverride()};
+                String[] keys={"beds","graves","taxes","guards","clutches","horses","pardons"};
+                boolean[] values={village.isIgnoreBedCapacity(),village.isGraveMourningDisabled(),village.isTaxMourningDisabled(),village.isAutomaticGuards(),village.isClutchOverride(),village.isHorseBorrowingAllowed(),village.isOutlawPardonAllowed()};
+                int visibleRow=0;
                 for(int policyRow=0;policyRow<keys.length;policyRow++){
                     String key=keys[policyRow];boolean next=!values[policyRow];
                     if ((key.equals("graves") || key.equals("taxes")) && !creativeCheats) continue;
-                    ButtonWidget toggle=addRenderableWidget(new ButtonWidget(width/2-115,height/2-70+policyRow*25,230,20,
+                    ButtonWidget toggle=addRenderableWidget(new ButtonWidget(width/2-115,height/2-84+visibleRow*22,230,20,
                             Component.translatable("gui.blueprint.policy."+key).append(": ").append(values[policyRow]?"ON":"OFF"),b->{
                         village.setPolicy(key,next);
                         Network.sendToServer(new ReportBuildingMessage(ReportBuildingMessage.Action.SET_POLICY,village.getId()+":"+key+":"+next));
                         setPage("policies");
                     }));
-                    toggle.active=(key.equals("beds")||key.equals("guards")||key.equals("clutches"))?privileged||canUseRank(Rank.MAYOR):creativeCheats;
+                    toggle.active=(key.equals("beds")||key.equals("guards")||key.equals("clutches")||key.equals("horses")||key.equals("pardons"))?privileged||canUseRank(Rank.MAYOR):creativeCheats;
+                    visibleRow++;
                 }
-                addRenderableWidget(new ButtonWidget(width/2-60,height/2+65,120,20,Component.literal("Back"),b->setPage("rules")));
+                addRenderableWidget(new ButtonWidget(width/2-60,height/2+75,120,20,Component.literal("Back"),b->setPage("rules")));
                 break;
             }
             case "rules":

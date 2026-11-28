@@ -18,15 +18,13 @@ public final class TrapdoorNavigation {
     public static boolean canOpen(BlockGetter world,BlockPos pos) {
         var state=world.getBlockState(pos);
         if(!(state.getBlock() instanceof TrapDoorBlock) || !state.is(BlockTags.WOODEN_TRAPDOORS)
-                || state.getValue(BlockStateProperties.POWERED) || !world.getFluidState(pos).isEmpty())return false;
-        // Open an obstruction, never a bridge hatch covering a dangerous fall or liquid.
-        for(int down=1;down<=2;down++) {
-            BlockPos below=pos.below(down);
-            if(!world.getFluidState(below).isEmpty())return false;
-            if(world.getBlockState(below).is(BlockTags.CLIMBABLE))return true;
-            if(world.getBlockState(below).isFaceSturdy(world,below,Direction.UP))return true;
-        }
-        return false;
+                || state.getValue(BlockStateProperties.POWERED)
+                || state.getValue(BlockStateProperties.OPEN)
+                || !world.getFluidState(pos).isEmpty())return false;
+        BlockPos below=pos.below();
+        if(!world.getFluidState(below).isEmpty())return false;
+        return world.getBlockState(below).is(BlockTags.CLIMBABLE)
+                || world.getBlockState(below).isFaceSturdy(world,below,Direction.UP);
     }
     public static void tick(VillagerEntityMCA person) {
         if(!(person.level() instanceof ServerLevel world))return;

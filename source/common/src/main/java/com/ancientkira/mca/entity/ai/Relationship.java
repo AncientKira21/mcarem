@@ -211,6 +211,15 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
             entity.level().broadcastEntityEvent(entity, Status.MCA_VILLAGER_TRAGEDY);
             entity.getVillagerBrain().modifyMoodValue(-moodAffect);
 
+            if (entity instanceof VillagerEntityMCA observer && !observer.getUUID().equals(with.getUUID())
+                    && observer.distanceToSqr(with) <= 32 * 32) {
+                if (type == RelationshipType.SPOUSE) {
+                    observer.sendChatToAllAround("villager.witness_death.spouse");
+                } else if (getFamilyEntry().isFamilyMember(with.getUUID())) {
+                    observer.sendChatToAllAround("villager.witness_death.family");
+                }
+            }
+
             // seen murder
             if (cause.getEntity() instanceof Player player) {
                 entity.getVillagerBrain().getMemoriesForPlayer(player).modHearts(-20);
@@ -219,7 +228,9 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
 
         boolean mourningDisabled = entity instanceof VillagerEntityMCA person && person.getResidency().getHomeVillage()
                 .filter(com.ancientkira.mca.server.world.data.Village::isGraveMourningDisabled).isPresent();
-        if (!mourningDisabled && burialSite != null && (type != RelationshipType.STRANGER || entity.distanceToSqr(with) <= 32*32)) {
+        if (!mourningDisabled && burialSite != null && (type != RelationshipType.STRANGER || entity.distanceToSqr(with) <= 32*32)
+                && (!(entity instanceof VillagerEntityMCA person)
+                        || com.ancientkira.mca.entity.ai.brain.tasks.EnterGraveyardTask.hasRoomAtGrave(person, burialSite))) {
             entity.getVillagerBrain().setGrieving();
             entity.getBrain().setMemory(MemoryModuleTypeMCA.MOURNING_PERSON, with.getUUID());
             entity.getBrain().setMemory(MemoryModuleTypeMCA.MOURNING_SITE, burialSite);

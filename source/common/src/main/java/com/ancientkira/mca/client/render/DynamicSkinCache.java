@@ -149,6 +149,9 @@ public final class DynamicSkinCache {
                 }
             }
         }
+        if (com.ancientkira.mca.resources.FaceList.getInstance() == null) {
+            return true;
+        }
         return false;
     }
 

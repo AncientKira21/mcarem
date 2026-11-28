@@ -2,21 +2,30 @@ package com.ancientkira.mca.mixin.client;
 
 import com.ancientkira.mca.client.gui.PreviewEntityAnimation.State;
 import com.ancientkira.mca.client.render.HumanoidModelPose;
+import com.ancientkira.mca.client.render.JockeySaddleState;
 import com.ancientkira.mca.client.render.VillagerRenderData;
 import com.ancientkira.mca.client.render.VillagerStateHolder;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
 @Mixin(LivingEntityRenderState.class)
-public class MixinLivingEntityRenderState implements VillagerStateHolder {
+public class MixinLivingEntityRenderState implements VillagerStateHolder, JockeySaddleState {
     @Unique
     private @Nullable VillagerRenderData mca$villagerRenderData;
     @Unique
     private @Nullable HumanoidModelPose mca$humanoidModelPose;
     @Unique
     private @Nullable State mca$previewEntityAnimationState;
+    @Unique
+    private final ItemStackRenderState mca$jockeySaddleItem = new ItemStackRenderState();
+
+    @Override
+    public ItemStackRenderState mca$getJockeySaddleItem() {
+        return mca$jockeySaddleItem;
+    }
 
     @Override
     public @Nullable VillagerRenderData mca$getVillagerRenderData() {

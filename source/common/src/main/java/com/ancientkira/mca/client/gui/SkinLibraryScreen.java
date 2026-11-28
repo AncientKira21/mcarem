@@ -1,5 +1,6 @@
 package com.ancientkira.mca.client.gui;
 
+import com.ancientkira.mca.client.resources.EditorLibraryCatalog;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.ancientkira.mca.Config;
 import com.ancientkira.mca.MCA;
@@ -121,6 +122,7 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
     private final String selectedClothing;
     private final Map<SkinType, String> wornTextures = new EnumMap<>(SkinType.class);
     private long assetRevision = -1;
+    private long editorCatalogRevision = -1;
     private int availablePages = 1;
     private final List<LiteContent> categoryCandidates = new ArrayList<>();
     private ContentQuery categoryScanQuery;
@@ -744,8 +746,13 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
         super.tick();
 
         timeSinceLastRebuild++;
-        if (page == Page.LIBRARY && timeSinceLastRebuild >= 10 && !DropdownWidget.isOpen(this) && (contentRefreshPending || assetRevision != SkinCache.revision() || category.usesCoverage() || subscriptionFilter == SubscriptionFilter.GLOBAL)) {
-            assetRevision = SkinCache.revision(); refreshContentList();
+        boolean localCatalogChanged = subscriptionFilter == SubscriptionFilter.LOCAL
+                && editorCatalogRevision != EditorLibraryCatalog.revision();
+        if (page == Page.LIBRARY && timeSinceLastRebuild >= 10 && !DropdownWidget.isOpen(this)
+                && (contentRefreshPending || localCatalogChanged || assetRevision != SkinCache.revision()
+                    || category.usesCoverage() || subscriptionFilter == SubscriptionFilter.GLOBAL)) {
+            assetRevision = SkinCache.revision();
+            refreshContentList();
         }
     }
 
@@ -1170,6 +1177,14 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
                         Component.translatable("gui.skin_library.tool_help"),
                         v -> {
                             openHelp();
+                        }));
+
+                // import external image (PMC3DSkin Editor etc.)
+                addRenderableWidget(new TooltipButtonWidget(width / 2 + 90, height / 2 - 105, 80, 20,
+                        Component.translatable("gui.skin_library.import_image"),
+                        Component.translatable("gui.skin_library.import_image.tooltip"),
+                        v -> {
+                            importExternalImage();
                         }));
 
                 //gender
@@ -1673,7 +1688,14 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
                 loadPage();
                 newList = remoteContents;
             }
-            case LOCAL -> { newList=LocalLibrary.contents(); }
+            case LOCAL -> {
+                EditorLibraryCatalog.refresh(() -> {
+                    if (minecraft != null && minecraft.screen == this && subscriptionFilter == SubscriptionFilter.LOCAL) refreshContentList();
+                });
+                editorCatalogRevision = EditorLibraryCatalog.revision();
+                newList = new ArrayList<>(LocalLibrary.contents());
+                newList.addAll(EditorLibraryCatalog.silvernaturalClothing());
+            }
             case GLOBAL -> {
                 newList = serverContent;
             }
@@ -1756,6 +1778,35 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
         loadImage(path.toString());
     }
 
+    private void importExternalImage() {
+        CompletableFuture.runAsync(() -> {
+            try {
+                Class<?> clazz = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
+                java.lang.reflect.Method method = clazz.getMethod("tinyfd_openFileDialog", CharSequence.class, CharSequence.class, org.lwjgl.PointerBuffer.class, CharSequence.class, boolean.class);
+                String path = (String) method.invoke(null, "Select Skin/Texture PNG", "", null, "PNG Image (*.png)", false);
+                if (path != null && !path.isBlank()) {
+                    Minecraft.getInstance().execute(() -> loadImage(path));
+                    return;
+                }
+            } catch (Throwable ignored) { }
+            try {
+                java.awt.EventQueue.invokeAndWait(() -> {
+                    java.awt.FileDialog dialog = new java.awt.FileDialog((java.awt.Frame) null, "Select Skin/Texture PNG", java.awt.FileDialog.LOAD);
+                    dialog.setFilenameFilter((dir, name) -> name.toLowerCase(java.util.Locale.ROOT).endsWith(".png"));
+                    dialog.setVisible(true);
+                    String file = dialog.getFile();
+                    String dir = dialog.getDirectory();
+                    if (file != null && dir != null) {
+                        String fullPath = new java.io.File(dir, file).getAbsolutePath();
+                        Minecraft.getInstance().execute(() -> loadImage(fullPath));
+                    }
+                });
+            } catch (Throwable t) {
+                Minecraft.getInstance().execute(() -> setError(Component.translatable("gui.skin_library.drop")));
+            }
+        });
+    }
+
     private void loadImage(String path) {
         try (InputStream stream = openImageStream(path)) {
             if (stream == null) {
@@ -1768,12 +1819,24 @@ public class SkinLibraryScreen extends Screen implements SkinListUpdateListener 
                 if (SkinPorter.isSlimFormat(image)) {
                     SkinPorter.convertSlimToDefault(image);
                 }
-                workspace = new Workspace(image);
-                setPage(Page.EDITOR_TYPE);
+                if (workspace != null && (page == Page.EDITOR || page == Page.EDITOR_TYPE)) {
+                    workspace.replaceImage(image);
+                    image.close();
+                } else {
+                    workspace = new Workspace(image);
+                    setPage(Page.EDITOR_TYPE);
+                }
             } else if (image.getWidth() == 64 && image.getHeight() == 32) {
                 // port legacy skins
-                workspace = new Workspace(SkinPorter.portLegacySkin(image));
-                setPage(Page.EDITOR_TYPE);
+                NativeImage ported = SkinPorter.portLegacySkin(image);
+                image.close();
+                if (workspace != null && (page == Page.EDITOR || page == Page.EDITOR_TYPE)) {
+                    workspace.replaceImage(ported);
+                    ported.close();
+                } else {
+                    workspace = new Workspace(ported);
+                    setPage(Page.EDITOR_TYPE);
+                }
             } else {
                 setError(Component.translatable("gui.skin_library.not_64"));
             }

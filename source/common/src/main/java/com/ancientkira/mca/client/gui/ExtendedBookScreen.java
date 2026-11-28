@@ -159,7 +159,7 @@ public class ExtendedBookScreen extends Screen {
         return super.mouseClicked(event, doubleClick);
     }
 
-    private boolean handleClickEvent(ClickEvent clickEvent) {
+    public boolean handleClickEvent(ClickEvent clickEvent) {
         if (clickEvent == null) {
             return false;
         }

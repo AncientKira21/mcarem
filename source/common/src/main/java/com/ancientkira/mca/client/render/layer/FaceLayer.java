@@ -65,9 +65,16 @@ public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
         Identifier skin = getSkin(state);
         var visuals = VillagerVisuals.require(state);
         var expressionState=state instanceof com.ancientkira.mca.client.render.VillagerRenderState v ? v : null;
-        String expression=expressionState!=null && expressionState.mcaHurtFace ? "hurt"
-                : expressionState!=null && expressionState.mcaScaredFace ? "scared" : "normal";
-        boolean blink=expressionState!=null && expressionState.mcaCorpse || expression.equals("normal") && visuals.isBlinking();
+        boolean punchyPlayer = com.ancientkira.mca.compat.PunchyMovesCompat.isLoaded()
+                && state instanceof net.minecraft.client.renderer.entity.state.AvatarRenderState;
+        String punchyFace = expressionState == null ? ""
+                : com.ancientkira.mca.compat.PunchyMovesCompat.getFaceExpressionKey(expressionState);
+        String expression = punchyPlayer ? "normal"
+                : (expressionState != null && expressionState.mcaHurtFace ? "hurt"
+                : expressionState != null && expressionState.mcaScaredFace ? "scared"
+                : !punchyFace.isEmpty() ? punchyFace : "normal");
+        boolean blink = !punchyPlayer && punchyFace.isEmpty() && (expressionState != null && expressionState.mcaCorpse
+                || expression.equals("normal") && visuals.isBlinking());
         Identifier renderedSkin = blink ? getBlinkSkin() : skin;
         if (canUse(renderedSkin)) {
             if (blink) {
@@ -141,6 +148,16 @@ public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
                 try (NativeImage originalImage = readEyeImage(id)) {
                     int w = originalImage.getWidth();
                     int h = originalImage.getHeight();
+                    var punchyPose = com.ancientkira.mca.compat.PunchyMovesCompat.parseFaceExpressionKey(key.expression());
+                    if (punchyPose != null) {
+                        NativeImage animated = createPunchyEyeLayer(originalImage, key, punchyPose);
+                        Identifier animatedId = Identifier.fromNamespaceAndPath("mca", "dynamic/eye/" + key.expression()
+                                + "/" + key.side().name().toLowerCase(Locale.ROOT) + "/"
+                                + key.layer().name().toLowerCase(Locale.ROOT) + "/" + id.getNamespace() + "_" + id.getPath().replace("/", "_"));
+                        Minecraft.getInstance().getTextureManager().register(animatedId, new DynamicTexture(animatedId::toString, animated));
+                        pruneEyeTextureCache(key);
+                        return animatedId;
+                    }
                     if(key.expression().equals("scared")) {
                         EyeTextureLayers.Bounds originalBounds=EyeTextureLayers.findBounds(originalImage);
                         int middle=originalBounds.minX()+originalBounds.width()/2;
@@ -195,5 +212,67 @@ public class FaceLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>
                 return key.texture();
             }
         });
+    }
+
+    private static NativeImage createPunchyEyeLayer(NativeImage source, EyeLayerKey key,
+            com.ancientkira.mca.compat.PunchyMovesCompat.FacePose pose) {
+        int width = source.getWidth(), height = source.getHeight();
+        NativeImage output = new NativeImage(width, height, true);
+        EyeTextureLayers.Bounds all = EyeTextureLayers.findBounds(source);
+        int splitX = all.minX() + all.width() / 2;
+        int[][] eyes = {{width, height, -1, -1}, {width, height, -1, -1}};
+        for (int x = 0; x < width; x++) for (int y = 0; y < height; y++) {
+            if (ARGB.alpha(source.getPixel(x, y)) == 0) continue;
+            int[] eye = eyes[x < splitX ? 0 : 1];
+            eye[0] = Math.min(eye[0], x); eye[1] = Math.min(eye[1], y);
+            eye[2] = Math.max(eye[2], x); eye[3] = Math.max(eye[3], y);
+        }
+        int scale = Math.max(1, width / 64);
+        for (int x = 0; x < width; x++) for (int y = 0; y < height; y++) {
+            int pixel = source.getPixel(x, y);
+            if (ARGB.alpha(pixel) == 0) continue;
+            int eyeIndex = x < splitX ? 0 : 1;
+            int[] eye = eyes[eyeIndex];
+            if (eye[2] < eye[0] || !EyeTextureLayers.isInSide(x, splitX, key.side())) continue;
+            float lid = eyeIndex == 0 ? pose.rightLid() : pose.leftLid();
+            int lidEdge = eye[1] + Math.round((eye[3] - eye[1]) * lid);
+
+            int alpha = ARGB.alpha(pixel), red = ARGB.red(pixel), green = ARGB.green(pixel), blue = ARGB.blue(pixel);
+            if (!EyeTextureLayers.isPixelForLayer(key.layer(), alpha, red, green, blue)) continue;
+            int destX = x, destY = y;
+            if (key.layer() != EyeTextureLayers.Layer.SCLERA) {
+                // Punchy coordinates are skin texels; reverse Y because image coordinates grow downward.
+                destX -= Math.round(pose.pupilX() * scale);
+                destY -= Math.round(pose.pupilY() * scale);
+            }
+            if (destX < eye[0] || destX > eye[2] || destY < eye[1] || destY > eye[3]) continue;
+            if (lid > 0.0F && destY <= lidEdge) continue;
+            output.setPixel(destX, destY, pixel);
+        }
+        // When Punchy fully closes an eye, draw a simple dark lid line over the now-hidden eye pixels.
+        if (key.layer() == EyeTextureLayers.Layer.DETAILS) {
+            for (int eyeIndex = 0; eyeIndex < 2; eyeIndex++) {
+                int[] eye = eyes[eyeIndex];
+                float lid = eyeIndex == 0 ? pose.rightLid() : pose.leftLid();
+                if (eye[2] < eye[0] || lid < 0.85F) continue;
+                int y = Math.min(height - 1, eye[3]);
+                for (int x = eye[0]; x <= eye[2]; x++) {
+                    if (EyeTextureLayers.isInSide(x, splitX, key.side())) output.setPixel(x, y, 0xFF201714);
+                }
+            }
+        }
+        return output;
+    }
+
+    private static void pruneEyeTextureCache(EyeLayerKey newest) {
+        if (EYE_TEXTURE_CACHE.size() <= 256) return;
+        var textures = Minecraft.getInstance().getTextureManager();
+        for (var entry : EYE_TEXTURE_CACHE.entrySet()) {
+            if (entry.getKey().equals(newest)) continue;
+            if (EYE_TEXTURE_CACHE.remove(entry.getKey(), entry.getValue())) {
+                textures.release(entry.getValue());
+                break;
+            }
+        }
     }
 }

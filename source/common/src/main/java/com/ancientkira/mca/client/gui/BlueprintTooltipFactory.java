@@ -50,6 +50,8 @@ final class BlueprintTooltipFactory {
         }
 
         village.getResidents(building.getId()).forEach(name -> lines.add(Component.literal(name).withStyle(ChatFormatting.GRAY)));
+        village.getBlueprintPlayerResidents(building.getId())
+                .forEach(name -> lines.add(Component.literal(name).withStyle(ChatFormatting.GRAY)));
         appendPoiLines(lines, context.ownBlocks());
         if (!context.inheritedBlocks().isEmpty()) {
             lines.add(Component.translatable("gui.blueprint.roomTooltip.inheritedPoi").withStyle(ChatFormatting.AQUA));

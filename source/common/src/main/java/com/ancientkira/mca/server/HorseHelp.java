@@ -56,7 +56,7 @@ public final class HorseHelp extends SavedData {
     private static long time(ServerLevel level) { return level.getServer().overworld().getGameTime(); }
     private static boolean ownedBy(Horse horse, UUID owner) { return horse.getOwnerReference()!=null && horse.getOwnerReference().getUUID().equals(owner); }
     private static boolean available(Horse horse) { return horse.isAlive() && !horse.isBaby() && !horse.isVehicle() && !horse.isLeashed() && !horse.isPassenger(); }
-    private static LivingEntity threat(VillagerEntityMCA person) {
+    public static LivingEntity threat(VillagerEntityMCA person) {
         if (person.getTarget()!=null && person.getTarget().isAlive()) return person.getTarget();
         var attack=person.getBrain().getMemoryInternal(MemoryModuleType.ATTACK_TARGET);
         if(attack!=null && attack.filter(LivingEntity::isAlive).isPresent())return attack.get();
@@ -80,10 +80,20 @@ public final class HorseHelp extends SavedData {
         horse.setItemSlot(EquipmentSlot.SADDLE,person.getInventory().getItem(slot).split(1));person.getInventory().setChanged();return horse.isSaddled();
     }
     public static void tick(VillagerEntityMCA person) {
-        if(!(person.level() instanceof ServerLevel level) || person.tickCount%20!=0 || !person.isAlive() || person.isBaby()
+        if(!(person.level() instanceof ServerLevel level) || person.tickCount%20!=0 || !person.isAlive()
+                || person.getAgeState() == com.ancientkira.mca.entity.ai.relationship.AgeState.BABY
                 || person.isSleeping() || person.isNoAi() || person.isKidnapped() || PortalPursuit.active(person)
                 || person.getVillagerBrain().getMoveState()!=MoveState.MOVE || person.getInteractions().getInteractingPlayer().isPresent())return;
+        if (VillagerMounts.isSmallRider(person)) {
+            if (!person.isPassenger() && threat(person) != null) {
+                VillagerMounts.tryAutoJockeyMount(person, level, threat(person));
+            }
+            return;
+        }
         var data=get(level.getServer());var loan=data.loans.get(person.getUUID());var enemy=threat(person);
+        if (enemy != null && !person.isPassenger() && VillagerMounts.tryAutoJockeyMount(person, level, enemy)) {
+            return;
+        }
         if(loan!=null)return; // Loan movement and return are coordinated by the server tick.
         if(person.getVehicle() instanceof Horse horse) {
             if(!horse.isTamed() && horse.getOwnerReference()==null && horse.getFirstPassenger()==person) {
@@ -138,6 +148,22 @@ public final class HorseHelp extends SavedData {
         if(horse==null)return;
         ServerPlayer owner=level.getServer().getPlayerList().getPlayer(horse.getOwnerReference().getUUID());
         if(owner==null || owner.level()!=level || owner.distanceToSqr(person)>64*64)return;
+
+        var village = com.ancientkira.mca.server.world.data.VillageManager.get(level).findNearestVillage(person.blockPosition(), 64);
+        if (village.filter(com.ancientkira.mca.server.world.data.Village::isHorseBorrowingAllowed).isPresent()) {
+            if (!saddle(person, horse)) return;
+            var loan = new Loan();
+            loan.owner = owner.getUUID();
+            loan.horse = horse.getUUID();
+            loan.origin = loan.last = GlobalPos.of(horse.level().dimension(), horse.blockPosition());
+            loan.issued = loan.lastThreat = time(level);
+            data.loans.put(person.getUUID(), loan);
+            data.setDirty();
+            approach(person, horse);
+            owner.sendSystemMessage(Component.translatable("mca.horse.borrow.auto_loan", person.getName(), horse.getName()));
+            return;
+        }
+
         ASK_AFTER.put(person,now+1200);
         REQUESTS.put(person.getUUID(),new Request(owner.getUUID(),horse.getUUID(),now+1200,new java.lang.ref.WeakReference<>(level.getServer())));
         owner.sendSystemMessage(Component.translatable("mca.horse.borrow.request",person.getName(),horse.getName())
@@ -153,18 +179,39 @@ public final class HorseHelp extends SavedData {
     }
     public static int respond(ServerPlayer player,UUID villager,boolean allow) {
         Request request=REQUESTS.get(villager);
-        if(request==null || request.server().get()!=player.level().getServer() || !permissionMatches(request.owner(),player.getUUID(),request.expires(),time(player.level())))return 0;
-        REQUESTS.remove(villager);if(!allow)return 1;
-        if(!(player.level().getEntity(villager) instanceof VillagerEntityMCA person)
+        if(request==null || request.server().get()!=player.level().getServer() || !permissionMatches(request.owner(),player.getUUID(),request.expires(),time(player.level()))) {
+            player.sendSystemMessage(Component.translatable("mca.horse.borrow.expired"));
+            return 0;
+        }
+        REQUESTS.remove(villager);
+        var entity = player.level().getEntity(villager);
+        VillagerEntityMCA person = entity instanceof VillagerEntityMCA p ? p : null;
+        Component villagerName = person != null ? person.getName() : Component.literal("Villager");
+        if(!allow) {
+            player.sendSystemMessage(Component.translatable("mca.horse.borrow.denied", villagerName));
+            return 1;
+        }
+        if(person == null
                 || !(player.level().getEntity(request.horse()) instanceof Horse horse)
                 || !available(horse) || !horse.isTamed() || !ownedBy(horse,player.getUUID()) || person.isPassenger()
                 || person.isKidnapped() || person.isBaby() || person.getVillagerBrain().getMoveState()!=MoveState.MOVE
-                || person.distanceToSqr(horse)>32*32 || player.distanceToSqr(person)>64*64 || !tooFast(person,threat(person)))return 0;
+                || person.distanceToSqr(horse)>32*32 || player.distanceToSqr(person)>64*64 || !tooFast(person,threat(person))) {
+            player.sendSystemMessage(Component.translatable("mca.horse.borrow.failed"));
+            return 0;
+        }
         var data=get(player.level().getServer());
-        if(data.loans.containsKey(villager) || data.loans.values().stream().anyMatch(l->l.horse.equals(horse.getUUID())))return 0;
-        if(!saddle(person,horse))return 0;
+        if(data.loans.containsKey(villager) || data.loans.values().stream().anyMatch(l->l.horse.equals(horse.getUUID()))) {
+            player.sendSystemMessage(Component.translatable("mca.horse.borrow.failed"));
+            return 0;
+        }
+        if(!saddle(person,horse)) {
+            player.sendSystemMessage(Component.translatable("mca.horse.borrow.failed"));
+            return 0;
+        }
         var loan=new Loan();loan.owner=player.getUUID();loan.horse=horse.getUUID();loan.origin=loan.last=GlobalPos.of(horse.level().dimension(),horse.blockPosition());loan.issued=loan.lastThreat=time(player.level());
-        data.loans.put(villager,loan);data.setDirty();approach(person,horse);return 1;
+        data.loans.put(villager,loan);data.setDirty();approach(person,horse);
+        player.sendSystemMessage(Component.translatable("mca.horse.borrow.allowed", person.getName(), horse.getName()));
+        return 1;
     }
     private static Entity find(MinecraftServer server,UUID id) {
         for(var world:server.getAllLevels()){var entity=world.getEntity(id);if(entity!=null)return entity;}return null;
@@ -204,7 +251,13 @@ public final class HorseHelp extends SavedData {
                 if(horse.level().dimension()!=loan.origin.dimension())continue;
                 world.getChunkSource().addTicketWithRadius(TicketType.PORTAL,ChunkPos.containing(loan.origin.pos()),3);
                 if(horse.distanceToSqr(net.minecraft.world.phys.Vec3.atBottomCenterOf(loan.origin.pos()))<=9) {
-                    if(rider!=null && rider.getVehicle()==horse)rider.stopRiding();horse.getNavigation().stop();data.loans.remove(entry.getKey());
+                    if(rider!=null && rider.getVehicle()==horse)rider.stopRiding();
+                    horse.getNavigation().stop();
+                    data.loans.remove(entry.getKey());
+                    ServerPlayer lender = server.getPlayerList().getPlayer(loan.owner);
+                    if (lender != null) {
+                        lender.sendSystemMessage(Component.translatable("mca.horse.borrow.returned", (rider != null ? rider.getName() : Component.literal("A villager")), horse.getName()));
+                    }
                 } else horse.getNavigation().moveTo(loan.origin.pos().getX()+.5,loan.origin.pos().getY(),loan.origin.pos().getZ()+.5,1.0);
             }
             data.setDirty();

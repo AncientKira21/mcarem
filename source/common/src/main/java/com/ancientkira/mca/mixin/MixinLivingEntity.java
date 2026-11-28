@@ -16,6 +16,8 @@ import net.minecraft.world.damagesource.DamageSource;
 
 @Mixin(LivingEntity.class)
 abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalState {
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract void jumpFromGround();
     @org.spongepowered.asm.mixin.injection.Inject(method="startSleeping", at=@At("HEAD"), cancellable=true)
     private void mca$respectPlayerHomeBed(net.minecraft.core.BlockPos pos,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
@@ -33,7 +35,43 @@ abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalSt
     @org.spongepowered.asm.mixin.injection.Inject(method="hurtServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;F)Z",at=@At("RETURN"))
     private void mca$sickenedExposure(net.minecraft.server.level.ServerLevel level, DamageSource source, float amount,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
-        if (cir.getReturnValue()) com.ancientkira.mca.compat.SickenedCompat.onHurt((LivingEntity)(Object)this,source);
+        if (!cir.getReturnValue()) return;
+        LivingEntity victim = (LivingEntity)(Object)this;
+        if (source.getEntity() instanceof VillagerEntityMCA archer
+                && source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile) {
+            archer.apologizeForStrayShot(projectile, victim);
+        }
+        com.ancientkira.mca.compat.SickenedCompat.onHurt(victim, source);
+        if (source.getEntity() instanceof LivingEntity attacker) {
+            com.ancientkira.mca.server.VillagerMounts.onRiderAttacked(level, attacker, victim);
+            com.ancientkira.mca.server.OverworldPiglins.onHurt(level, victim, attacker);
+            if (victim instanceof net.minecraft.server.level.ServerPlayer player && player.isAlive()) {
+                com.ancientkira.mca.server.FamilyDefense.onPlayerHurt(level, player, attacker);
+            }
+        }
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method="die", at=@At("TAIL"))
+    private void mca$rewardVillagerRescue(DamageSource source, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        LivingEntity entity = (LivingEntity)(Object)this;
+        if (entity.level() instanceof net.minecraft.server.level.ServerLevel world && entity.isDeadOrDying()) {
+            if (entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin) {
+                com.ancientkira.mca.server.OverworldPiglins.recordDeath(world, piglin);
+            } else if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem
+                    || (entity instanceof net.minecraft.world.entity.npc.villager.Villager && !(entity instanceof VillagerEntityMCA))) {
+                var node = com.ancientkira.mca.server.world.data.FamilyTree.get(world).getOrCreate(entity);
+                node.setRevivalData(entity);
+                node.setDeceased(true);
+            }
+            com.ancientkira.mca.server.AdoptionEffects.recordParentDeath(world, entity, source);
+            if (source.getEntity() instanceof net.minecraft.server.level.ServerPlayer player) {
+                com.ancientkira.mca.server.FamilyDefense.onThreatKilled(world, player, entity);
+            }
+            if (source.getEntity() instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin
+                    && com.ancientkira.mca.server.OverworldPiglins.resident(piglin)) {
+                com.ancientkira.mca.server.OverworldPiglins.sayGuardStuff(piglin, "villager.kill");
+            }
+        }
     }
 
     @org.spongepowered.asm.mixin.injection.Inject(method="die",at=@At("TAIL"))
@@ -78,6 +116,9 @@ abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalSt
     @org.spongepowered.asm.mixin.Shadow protected boolean dead;
     @org.spongepowered.asm.mixin.injection.Inject(method="handleEntityEvent(B)V",at=@At("HEAD"),cancellable=true)
     private void mca$clearClientDeathAfterRevival(byte event,org.spongepowered.asm.mixin.injection.callback.CallbackInfo callback) {
+        if (event == 2 && (Object) this instanceof Player player && player.level().isClientSide()) {
+            com.ancientkira.mca.ClientProxy.playPlayerHurt(player.getUUID(), player);
+        }
         if(event!=com.ancientkira.mca.entity.Status.MCA_VILLAGER_REVIVED)return;
         LivingEntity living=(LivingEntity)(Object)this;
         mca$resetDeathState();
@@ -89,6 +130,20 @@ abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalSt
     @org.spongepowered.asm.mixin.injection.Inject(method="hurtServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;F)Z",at=@At("HEAD"),cancellable=true)
     private void mca$ravagerFriendlyFire(net.minecraft.server.level.ServerLevel world,DamageSource source,float amount,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> result) {
+        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
+        LivingEntity victim = (LivingEntity) (Object) this;
+        if (source.getEntity() instanceof VillagerEntityMCA guard && guard.protectsOutlawRelative(victim)) {
+            if (source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile) {
+                guard.apologizeForStrayShot(projectile, victim);
+            }
+            result.setReturnValue(false);
+            return;
+        }
+        if (source.getEntity() instanceof LivingEntity attacker
+                && com.ancientkira.mca.server.OverworldPiglins.blocksAttack(attacker, victim)) {
+            result.setReturnValue(false);
+            return;
+        }
         // Includes reflected enchantment damage: passive babies cannot retaliate indirectly either.
         if (source.getEntity() instanceof com.ancientkira.mca.entity.ZombieVillagerEntityMCA zombie
                 && zombie.isPassiveBaby()) {
@@ -124,6 +179,16 @@ abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalSt
 
     @org.spongepowered.asm.mixin.injection.Inject(method="die",at=@org.spongepowered.asm.mixin.injection.At("HEAD"),cancellable=true)
     private void mca$funGolemDeath(net.minecraft.world.damagesource.DamageSource source,org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+            if ((Object) this instanceof net.minecraft.world.entity.animal.golem.IronGolem golem) {
+                com.ancientkira.mca.server.VillageWarfare.recordGolemDeath(golem);
+            }
+            return;
+        }
+        if (com.ancientkira.mca.server.OverworldPiglins.onLethalZombieHit((LivingEntity) (Object) this, source)) {
+            ci.cancel();
+            return;
+        }
         com.ancientkira.mca.server.AnvilSquashAdvancement.checkKill((LivingEntity) (Object) this, source);
         if((Object)this instanceof net.minecraft.world.entity.animal.golem.IronGolem golem) {
             if(com.ancientkira.mca.server.VillageWarfare.simulateGolemDeath(golem))ci.cancel();
@@ -159,9 +224,52 @@ abstract class MixinLivingEntity implements com.ancientkira.mca.entity.RevivalSt
 
     @ModifyReturnValue(method = "isImmobile()Z", at = @At("RETURN"))
     private boolean mca$allowMcaControlledMovement(boolean original) {
-        if ((Object) this instanceof Mob mob && mob.getControllingPassenger() instanceof VillagerEntityMCA) {
+        if ((Object) this instanceof Mob mob && (mob.getControllingPassenger() instanceof VillagerEntityMCA
+                || (com.ancientkira.mca.server.VillagerMounts.isJockeyMount(mob) && mob.getControllingPassenger() instanceof Player))) {
             return false;
         }
         return original;
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = "completeUsingItem", at = @At("HEAD"))
+    private void mca$checkCookedBabyEaten(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if ((Object) this instanceof net.minecraft.server.level.ServerPlayer player
+                && com.ancientkira.mca.server.BabyTragedy.isCookedBabySteak(player.getUseItem())) {
+            com.ancientkira.mca.server.BabyTragedy.onCookedBabyEaten(player);
+        }
+    }
+
+    @ModifyReturnValue(method = "getRiddenInput(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/phys/Vec3;)Lnet/minecraft/world/phys/Vec3;", at = @At("RETURN"))
+    private net.minecraft.world.phys.Vec3 mca$jockeyRiddenInput(net.minecraft.world.phys.Vec3 original,
+            Player player, net.minecraft.world.phys.Vec3 travelVector) {
+        if ((Object) this instanceof Mob mob
+                && com.ancientkira.mca.server.VillagerMounts.isJockeyMount(mob)
+                && com.ancientkira.mca.server.VillagerMounts.saddled(mob)) {
+            return com.ancientkira.mca.server.VillagerMounts.getJockeyRiddenInput(player);
+        }
+        return original;
+    }
+
+    @ModifyReturnValue(method = "getRiddenSpeed(Lnet/minecraft/world/entity/player/Player;)F", at = @At("RETURN"))
+    private float mca$jockeyRiddenSpeed(float original, Player player) {
+        if ((Object) this instanceof Mob mob
+                && com.ancientkira.mca.server.VillagerMounts.isJockeyMount(mob)
+                && com.ancientkira.mca.server.VillagerMounts.saddled(mob)) {
+            return com.ancientkira.mca.server.VillagerMounts.getJockeyRiddenSpeed(mob);
+        }
+        return original;
+    }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = "tickRidden(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/phys/Vec3;)V", at = @At("TAIL"))
+    private void mca$jockeyTickRidden(Player player, net.minecraft.world.phys.Vec3 travelVector,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if ((Object) this instanceof Mob mob
+                && com.ancientkira.mca.server.VillagerMounts.isJockeyMount(mob)
+                && com.ancientkira.mca.server.VillagerMounts.saddled(mob)) {
+            com.ancientkira.mca.server.VillagerMounts.tickJockeyRidden(mob, player);
+            if (((LivingEntityAccessor) player).mca$isJumping() && mob.onGround()) {
+                this.jumpFromGround();
+            }
+        }
     }
 }

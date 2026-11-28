@@ -14,13 +14,13 @@
           ],
           "actions": {
             "command": "hire_short",
-            "say": "hire"
+            "say": "hire.short.success"
           }
         },
         {
           "baseChance": 1,
           "actions": {
-            "say": "no_money"
+            "say": "hire.short.no_money"
           }
         }
       ]
@@ -38,13 +38,13 @@
           ],
           "actions": {
             "command": "hire_long",
-            "say": "hire"
+            "say": "hire.long.success"
           }
         },
         {
           "baseChance": 1,
           "actions": {
-            "say": "no_money"
+            "say": "hire.long.no_money"
           }
         }
       ]
