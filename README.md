@@ -2,7 +2,7 @@
 ![Interaction](https://github.com/AncientKira21/mcarem/blob/main/banner.png?raw=true)
 [![Also on CurseForge](https://img.shields.io/badge/Also%20on-CurseForge-F16436?style=for-the-badge&logo=curseforge&logoColor=white)](https://www.curseforge.com/minecraft/mc-mods/minecraft-comes-alive-remastered)
 [![Made with Java](https://img.shields.io/badge/Made%20with-Java-ED8B00?style=for-the-badge&logo=coffeescript&logoColor=white)](https://www.java.com)
-![GitHub downloads](https://img.shields.io/github/downloads/AncientKira21/mcarem/total)
+[![GitHub Downloads](https://img.shields.io/github/downloads/AncientKira21/mcarem/total?style=for-the-badge&logo=github&logoColor=white&color=24292F)](https://github.com/AncientKira21/mcarem/releases)
 [![CurseForge Downloads](https://img.shields.io/curseforge/dt/1694870?style=for-the-badge&logo=curseforge&color=F16436)](https://www.curseforge.com/minecraft/mc-mods/minecraft-comes-alive-remastered)
 
 Bring life to those boring villages but with some tweaks!
