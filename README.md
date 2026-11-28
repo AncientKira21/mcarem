@@ -2,7 +2,7 @@
 ![Interaction](https://github.com/AncientKira21/mcarem/blob/main/banner.png?raw=true)
 [![Also on CurseForge](https://img.shields.io/badge/Also%20on-CurseForge-F16436?style=for-the-badge&logo=curseforge&logoColor=white)](https://www.curseforge.com/minecraft/mc-mods/minecraft-comes-alive-remastered)
 [![Made with Java](https://img.shields.io/badge/Made%20with-Java-ED8B00?style=for-the-badge&logo=coffeescript&logoColor=white)](https://www.java.com)
-
+![GitHub downloads](https://img.shields.io/github/downloads/AncientKira21/mcarem/total)
 
 Bring life to those boring villages but with some tweaks!
 *   Build your way to kingship by helping to improve the village!
