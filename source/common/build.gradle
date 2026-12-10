@@ -5,14 +5,14 @@ plugins {
 
 def compatibilityMinecraftVersion = minecraft_version
 def compatibilitySourcesTask = null
-if (minecraft_version in ['26.2', '26.3']) {
+if (minecraft_version in ['26.2', '26.3', '26.4']) {
     def compatibilitySourcesDirectory = layout.buildDirectory.dir("generated/minecraft-${minecraft_version}/java")
     compatibilitySourcesTask = tasks.register('prepareMinecraftCompatibilitySources', Sync) {
         inputs.dir('src/main/java')
         inputs.file('build.gradle')
         from('src/main/java') {
             include '**/*.java'
-            if (compatibilityMinecraftVersion == '26.3') {
+            if (compatibilityMinecraftVersion in ['26.3', '26.4']) {
                 // In 26.3 Gui renders screens too; only Hud may be hidden during setup.
                 filesMatching('**/MixinSetupGui.java') {
                     filter { String line -> line
@@ -93,6 +93,190 @@ if (minecraft_version in ['26.2', '26.3']) {
                     }
                 }
             }
+            if (compatibilityMinecraftVersion == '26.4') {
+                filesMatching('**/*.java') {
+                    filter { String line ->
+                        def out = line
+                                .replace('import net.minecraft.client.renderer.RenderPipelines;', 'import net.minecraft.client.renderer.pipeline.RenderPipelines;')
+                                .replace('RenderPipelines.GUI_TEXTURED', 'net.minecraft.client.gui.GuiPipeline.TEXTURED')
+                                .replace('import net.minecraft.client.renderer.texture.DynamicTexture;',
+                                        'import net.minecraft.client.renderer.texture.ExternalTextureProvider;\nimport net.minecraft.client.renderer.texture.TextureResources;')
+                                .replace('net.minecraft.util.Mth.clamp(', 'java.lang.Math.clamp(')
+                                .replace('Mth.clamp(', 'Math.clamp(')
+                                .replace('Commands.LEVEL_GAMEMASTERS', 'new net.minecraft.server.permissions.PermissionCheck.Require(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)')
+                                .replace('Commands.LEVEL_ALL', 'net.minecraft.server.permissions.PermissionCheck.AlwaysPass.INSTANCE')
+                                .replace('BlockSetType.OAK', 'BlockSetType.DEFAULT_WOOD')
+                                .replace('.spawnEgg(', '.spawns(')
+                                .replace('Fluids.WATER.getSource(false)', 'Fluids.WATER.getSource()')
+                                .replace('SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F)', 'SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK)')
+                                .replace('SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1)', 'SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK)')
+                                .replace('net.minecraft.world.level.block.SoundType.WOOL.getPlaceSound()',
+                                        'net.minecraft.sounds.SoundEvents.WOOL.placeSound().orElseThrow().value()')
+                                .replace('net.minecraft.world.level.block.SoundType.', 'net.minecraft.world.level.block.sounds.BlockSoundSets.')
+                                .replace('net.minecraft.sounds.SoundEvents.WOOL_PLACE',
+                                        'net.minecraft.sounds.SoundEvents.WOOL.placeSound().orElseThrow().value()')
+                                .replace('SoundEvents.WOOL_PLACE',
+                                        'SoundEvents.WOOL.placeSound().orElseThrow().value()')
+                                .replace('isHoveredOrFocused()', 'isHighlighted()')
+                                .replace('.isValid()', '.canBeReferenced()')
+                                .replace('PathType.TRAPDOOR', 'PathType.WALKABLE_DOOR')
+                                .replace('PathType.ON_TOP_OF_TRAPDOOR', 'PathType.WALKABLE')
+                                .replace('minecraft.mouseHandler.xpos() * getScreenScaleX()', 'minecraft.mouseHandler.getScaledXPos(minecraft.getWindow())')
+                                .replace('minecraft.mouseHandler.ypos() * getScreenScaleY()', 'minecraft.mouseHandler.getScaledYPos(minecraft.getWindow())')
+                                .replace('minecraft.mouseHandler.xpos()', 'minecraft.mouseHandler.getScaledXPos(minecraft.getWindow())')
+                                .replace('minecraft.mouseHandler.ypos()', 'minecraft.mouseHandler.getScaledYPos(minecraft.getWindow())')
+                        out = out.replaceAll(/(extract(?:RenderState|WidgetRenderState|Contents|Background|Panorama))\s*\(\s*GuiGraphicsExtractor\s+([A-Za-z_][A-Za-z0-9_]*)\s*,\s*int\s+([A-Za-z_][A-Za-z0-9_]*)\s*,\s*int\s+([A-Za-z_][A-Za-z0-9_]*)\s*,\s*float\s+([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\{/) {
+                            "${it[1]}(GuiGraphicsExtractor ${it[2]}) { int ${it[3]} = ${it[2]}.mouseX(); int ${it[4]} = ${it[2]}.mouseY(); float ${it[5]} = 0.0F;"
+                        }
+                        out = out.replaceAll(/(?<!BlockEntityRenderer\.)(super\.extract(?:RenderState|WidgetRenderState|Contents|Background|Panorama))\s*\(\s*([^,]+)\s*,\s*[^,]+\s*,\s*[^,]+\s*,\s*[^)]+\s*\)/) {
+                            "${it[1]}(${it[2]})"
+                        }
+                        out = out.replaceAll(/InventoryScreen\.extractEntityInInventoryFollowsMouse\s*\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^,]+)\s*,\s*[^,]+\s*,\s*[^,]+\s*,\s*([^)]+)\s*\)/) {
+                            "net.minecraft.client.gui.screens.social.EntityPortraitWidget.extractEntityInInventoryFollowsMouse(${it[1]}, ${it[2]}, ${it[3]}, ${it[4]}, ${it[5]}, ${it[6]}, ${it[7]}, ${it[8]})"
+                        }
+                        out = out.replaceAll(/([A-Za-z_][A-Za-z0-9_.]*(?:\([^()]*\))?)\.getTextureDiffuseColor\(\)/) {
+                            "switch (${it[1]}) { case WHITE -> 0xFFF9FFFE; case ORANGE -> 0xFFF9801D; case MAGENTA -> 0xFFC74EBD; case LIGHT_BLUE -> 0xFF3AB3DA; case YELLOW -> 0xFFFED83D; case LIME -> 0xFF80C71F; case PINK -> 0xFFF38BAA; case GRAY -> 0xFF474F52; case LIGHT_GRAY -> 0xFF9D9D97; case CYAN -> 0xFF169C9C; case PURPLE -> 0xFF8932B8; case BLUE -> 0xFF3C44AA; case BROWN -> 0xFF835432; case GREEN -> 0xFF5E7C16; case RED -> 0xFFB02E26; case BLACK -> 0xFF1D1D21; }"
+                        }
+                        out
+                    }
+                }
+                filesMatching(['**/VillagerEntityMCA.java', '**/VillagerLike.java', '**/FavoriteGiftBonus.java', '**/Building.java', '**/BedCompatibility.java', '**/MixinVillager.java', '**/MixinEditBox.java', '**/MixinServerWorld.java', '**/StaffRepairSlot.java', '**/SingleWeighedSoundEvents.java', '**/CustomEntityBoundSoundInstance.java', '**/FlowingText.java', '**/CorpseBlock.java', '**/AbstractDynamicScreen.java', '**/VillagerEditorScreen.java', '**/BlueprintScreen.java', '**/SearchableChoiceScreen.java', '**/WidgetUtils.java', '**/ToggleableTooltipIconButtonWidget.java', '**/ButtonWidget.java', '**/NamedTextFieldWidget.java', '**/ClothingLockButtonWidget.java', '**/ColorPickerWidget.java', '**/ExtendedBookScreen.java', '**/DropdownWidget.java', '**/DestinyScreen.java']) {
+                    filter { String line -> line
+                            .replace('public float applyItemBlocking(ServerLevel level, DamageSource source, float damage) {',
+                                    'public java.util.Optional<Float> applyItemBlocking(ServerLevel level, DamageSource source, float damage) {')
+                            .replace('float blocked = super.applyItemBlocking(level, source, damage);',
+                                    'float blocked = super.applyItemBlocking(level, source, damage).orElse(0.0F);')
+                            .replace('return blocked;', 'return blocked > 0.0F ? java.util.Optional.of(blocked) : java.util.Optional.empty();')
+                            .replace('protected void checkFallDamage(double downwardMotion,boolean onGround,net.minecraft.world.level.block.state.BlockState surface,BlockPos pos) {',
+                                    'protected void checkFallDamage(boolean onGround,net.minecraft.world.level.block.state.BlockState surface,BlockPos pos) { double downwardMotion = getDeltaMovement().y;')
+                            .replace('super.checkFallDamage(downwardMotion,onGround,surface,pos);', 'super.checkFallDamage(onGround,surface,pos);')
+                            .replace('protected void jumpInLiquid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) {',
+                                    'protected void jumpInLiquid(java.util.List<net.minecraft.core.Holder<net.minecraft.world.level.material.Fluid>> fluid) {')
+                            .replace('if (fluid == net.minecraft.tags.FluidTags.WATER',
+                                    'if (fluid.stream().anyMatch(h -> h.is(net.minecraft.tags.FluidTags.WATER))')
+                            .replace('net.minecraft.core.registries.BuiltInRegistries.POINT_OF_INTEREST_TYPE.getOrThrow(', '(')
+                            .replace('BuiltInRegistries.POINT_OF_INTEREST_TYPE.getOrThrow(', '(')
+                            .replace('return new KeyEvent(event.key(), event.scancode(), event.modifiers() | InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER);',
+                                    'return new KeyEvent(event.key(), event.keycode(), event.modifiers() | InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER, event.repeat());')
+                            .replace('return new KeyEvent(event.key(), event.keycode(), event.modifiers() | InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER);',
+                                    'return new KeyEvent(event.key(), event.keycode(), event.modifiers() | InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER, event.repeat());')
+                            .replace('public WeighedSoundEvents resolve(SoundManager soundManager) {',
+                                    'public WeighedSoundEvents getSoundEvent() { return this.weighedSoundEvents; } @Override public boolean resolveAndSelectSound(SoundManager soundManager) {')
+                            .replace('return weighedSoundEvents;', 'return true;')
+                            .replace('option.extractRenderState(context, mouseX, mouseY, delta);', 'option.extractRenderState(context);')
+                            .replace('this.extractPanorama(context, partialTick);', 'this.extractPanorama(context);')
+                            .replace('super(writableLevelData, resourceKey, registryAccess, holder, bl, bl2, l, i);',
+                                    'super(writableLevelData, resourceKey, registryAccess, holder, bl, i);')
+                            .replace('super(original.container,original.getContainerSlot(),original.x,original.y);',
+                                    'super(original.container,original.getContainerSlot(),original.x,original.y,original.getSection());')
+                            .replace('super(identifier, string);',
+                                    'super(string == null ? null : net.minecraft.network.chat.Component.translatable(string));')
+                            .replace('}, text.getStyle());', '}, net.minecraft.util.Unit.INSTANCE, text.getStyle());')
+                            .replace('public CompoundTag getUpdateTag(HolderLookup.Provider registries)',
+                                    'public CompoundTag getUpdateTag(net.minecraft.core.HolderGetter.Provider registries)')
+                            .replace('InventoryScreen.extractEntityInInventoryFollowsMouse(',
+                                    'net.minecraft.client.gui.screens.social.EntityPortraitWidget.extractEntityInInventoryFollowsMouse(')
+                            .replace('                    mouseX,\n', '')
+                            .replace('                    mouseY,\n', '')
+                            .replaceAll(/([A-Za-z0-9_.()]+)\.visible\s*=\s*([^;]+);/) { "${it[1]}.setVisible(${it[2]});" }
+                            .replaceAll(/([A-Za-z0-9_.()]+)\.visible\b(?!\s*\()/) { "${it[1]}.isVisible()" }
+                    }
+                }
+                filesMatching('**/MixinVillageMusicJukebox.java') {
+                    filter { String line -> line.replace('@Inject(method="tick", at=@At("TAIL"))', '@Inject(method="tickWithRecord", at=@At("TAIL"))') }
+                }
+                filesMatching('**/MixinPlayerRenderer.java') {
+                    filter { String line -> line.replace('method = "renderHand"', 'method = "submitHand"') }
+                }
+                filesMatching('**/command/*.java') {
+                    filter { String line -> line
+                            .replace('com.mojang.brigadier.arguments.BoolArgumentType', 'net.minecraft.commands.arguments.BooleanArgument')
+                            .replace('com.mojang.brigadier.arguments.IntegerArgumentType', 'net.minecraft.commands.arguments.IntegerArgument')
+                            .replace('com.mojang.brigadier.arguments.StringArgumentType', 'net.minecraft.commands.arguments.StringArgument')
+                            .replace('BoolArgumentType.', 'BooleanArgument.')
+                            .replace('IntegerArgumentType.', 'IntegerArgument.')
+                            .replace('StringArgumentType.', 'StringArgument.')
+                    }
+                }
+                filesMatching('**/WidgetUtils.java') {
+                    filter { String line ->
+                        line.trim() in ['mouseX,', 'mouseY,'] ? '' : line
+                    }
+                }
+                filesMatching('**/CorpseEyeTextures.java') {
+                    filter { String line -> line.replace('client.getTextureManager().register(id,new DynamicTexture(id::toString,image));',
+                            'client.getTextureManager().registerProvider(id,new ExternalTextureProvider(TextureResources.from2dImage(id::toString,image)));') }
+                }
+                filesMatching('**/FaceLayer.java') {
+                    filter { String line -> line
+                            .replace('Minecraft.getInstance().getTextureManager().register(animatedId, new DynamicTexture(animatedId::toString, animated));',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(animatedId, new ExternalTextureProvider(TextureResources.from2dImage(animatedId::toString, animated)));')
+                            .replace('Minecraft.getInstance().getTextureManager().register(newId, new DynamicTexture(newId::toString, newImage));',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(newId, new ExternalTextureProvider(TextureResources.from2dImage(newId::toString, newImage)));') }
+                }
+                filesMatching('**/CribEntityRenderer.java') {
+                    filter { String line -> line
+                            .replace('DynamicTexture dynTex = new DynamicTexture(textureId::toString, combined);',
+                                    'TextureResources dynTex = TextureResources.from2dImage(textureId::toString, combined);')
+                            .replace('Minecraft.getInstance().getTextureManager().register(textureId, dynTex);',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(textureId, new ExternalTextureProvider(dynTex));') }
+                }
+                filesMatching('**/SkinCache.java') {
+                    filter { String line -> line
+                            .replace('Minecraft.getInstance().getTextureManager().register(identifier,',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(identifier,')
+                            .replace('new DynamicTexture(() -> "immersive_library/" + contentid, decoded));',
+                                    'new ExternalTextureProvider(TextureResources.from2dImage(() -> "immersive_library/" + contentid, decoded)));') }
+                }
+                filesMatching('**/Workspace.java') {
+                    filter { String line -> line
+                            .replace('public final DynamicTexture backendTexture;', 'public final TextureResources backendTexture;')
+                            .replace('this.backendTexture = new DynamicTexture(() -> "immersive_library/workspace", currentImage);',
+                                    'this.backendTexture = TextureResources.from2dImage(() -> "immersive_library/workspace", currentImage);')
+                            .replace('backendTexture.upload();',
+                                    'currentImage.writeToGpuTexture(com.mojang.blaze3d.systems.RenderSystem.getDevice().createCommandEncoder(), backendTexture.texture());') }
+                }
+                filesMatching('**/SkinLibraryScreen.java') {
+                    filter { String line -> line
+                            .replace('workspace.backendTexture.upload();',
+                                    'workspace.currentImage.writeToGpuTexture(com.mojang.blaze3d.systems.RenderSystem.getDevice().createCommandEncoder(), workspace.backendTexture.texture());')
+                            .replace('Minecraft.getInstance().getTextureManager().register(CANVAS_IDENTIFIER, workspace.backendTexture);',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(CANVAS_IDENTIFIER, new net.minecraft.client.renderer.texture.ExternalTextureProvider(workspace.backendTexture));') }
+                }
+                filesMatching('**/DynamicSkinCache.java') {
+                    filter { String line -> line
+                            .replace('class DynamicSkinCache {',
+                                    'class DynamicSkinCache {\n    private static final Map<Identifier, NativeImage> STITCHED_PIXELS = new java.util.concurrent.ConcurrentHashMap<>();')
+                            .replace('net.minecraft.client.renderer.texture.AbstractTexture texture =', 'NativeImage base = STITCHED_PIXELS.get(stitchedId);')
+                            .replace('Minecraft.getInstance().getTextureManager().getTexture(stitchedId);', '')
+                            .replace('if (base == null) {', 'if (false) {')
+                            .replace('if (!(texture instanceof DynamicTexture dynamicTexture)) {', 'if (base == null) {')
+                            .replace('NativeImage base = dynamicTexture.getPixels();', '')
+                            .replace('DynamicTexture iconTexture = new DynamicTexture(newId::toString, scaled);',
+                                    'TextureResources iconTexture = TextureResources.from2dImage(newId::toString, scaled);')
+                            .replace('Minecraft.getInstance().getTextureManager().register(newId, iconTexture);',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(newId, new ExternalTextureProvider(iconTexture));')
+                            .replace('Minecraft.getInstance().getTextureManager().register(newId.withPath(p -> "textures/" + p + ".png"), new DynamicTextureAlias(iconTexture));',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(newId.withPath(p -> "textures/" + p + ".png"), new ExternalTextureProvider(iconTexture, (i, d) -> {}));')
+                            .replace('DynamicTexture dynamicTexture = new DynamicTexture(newId::toString, base);',
+                                    'STITCHED_PIXELS.put(newId, base);\n            TextureResources dynamicTexture = TextureResources.from2dImage(newId::toString, base);')
+                            .replace('Minecraft.getInstance().getTextureManager().register(newId, dynamicTexture);',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(newId, new ExternalTextureProvider(dynamicTexture));')
+                            .replace('Minecraft.getInstance().getTextureManager().register(newId.withPath(p -> "textures/" + p + ".png"), new DynamicTextureAlias(dynamicTexture));',
+                                    'Minecraft.getInstance().getTextureManager().registerProvider(newId.withPath(p -> "textures/" + p + ".png"), new ExternalTextureProvider(dynamicTexture, (i, d) -> {}));')
+                            .replace('public static class DynamicTextureAlias extends net.minecraft.client.renderer.texture.AbstractTexture {',
+                                    'public static class DynamicTextureAlias {')
+                            .replace('public DynamicTextureAlias(DynamicTexture parent) {',
+                                    'public DynamicTextureAlias(TextureResources parent) {')
+                            .replace('this.texture = parent.getTexture();', '')
+                            .replace('this.textureView = parent.getTextureView();', '')
+                            .replace('this.sampler = parent.getSampler();', '')
+                            .replace('@Override', '')
+                            .replace('public void close() {', 'public void close() {')
+                            .replace('this.texture = null;', '')
+                            .replace('this.textureView = null;', '') }
+                }
+            }
             filesMatching('**/VillagerFishingHookRenderer.java') {
                 filter { String line -> line.replace('gameRenderer.getGameRenderState()', 'gameRenderer.gameRenderState()') }
             }
@@ -109,7 +293,7 @@ if (minecraft_version in ['26.2', '26.3']) {
                 filter { String line -> line
                         .replace('net.minecraft.world.entity.monster.Slime', 'net.minecraft.world.entity.monster.cubemob.AbstractCubeMob')
                         .replace('@Mixin(Slime.class)', '@Mixin(AbstractCubeMob.class)')
-                        .replace('isDealsDamage', compatibilityMinecraftVersion == '26.3' ? 'canDealDamage' : 'isDealsDamage') }
+                        .replace('isDealsDamage', compatibilityMinecraftVersion in ['26.3', '26.4'] ? 'canDealDamage' : 'isDealsDamage') }
             }
             filesMatching('**/WhistleScreen.java') {
                 filter { String line ->
@@ -141,11 +325,11 @@ if (minecraft_version in ['26.2', '26.3']) {
             filesMatching('**/VillagerEntityMCA.java') {
                 filter { String line ->
                     line.replace('protected void blockUsingItem(ServerLevel level, LivingEntity attacker) {',
-                            compatibilityMinecraftVersion == '26.3'
+                            compatibilityMinecraftVersion in ['26.3', '26.4']
                                     ? 'protected void blockUsingItem(ServerLevel level, LivingEntity attacker, DamageSource source, float damage, boolean fullyBlocked) {'
                                     : 'protected void blockUsingItem(ServerLevel level, LivingEntity attacker, DamageSource source, float damage) {')
                             .replace('super.blockUsingItem(level, attacker);',
-                                    compatibilityMinecraftVersion == '26.3'
+                                    compatibilityMinecraftVersion in ['26.3', '26.4']
                                             ? 'super.blockUsingItem(level, attacker, source, damage, fullyBlocked);'
                                             : 'super.blockUsingItem(level, attacker, source, damage);')
                 }
@@ -233,7 +417,7 @@ if (minecraft_version in ['26.2', '26.3']) {
                                 'restoreHideGui = com.ancientkira.mca.util.McaHudVisibility.isHidden(Objects.requireNonNull(this.minecraft).gui.hud);')
                         .replace('Objects.requireNonNull(this.minecraft).options.hideGui = true;',
                                 'com.ancientkira.mca.util.McaHudVisibility.setHidden(Objects.requireNonNull(this.minecraft).gui.hud, true);')
-                if (compatibilityMinecraftVersion == '26.3') {
+                if (compatibilityMinecraftVersion in ['26.3', '26.4']) {
                     compatibleLine = compatibleLine
                             .replaceAll(/event\.button\(\) ([!=]=) ([01])\b/) { match, operator, button ->
                                 "event.button() ${operator} ${button == '0' ? '1' : '3'}"
@@ -279,7 +463,8 @@ if (minecraft_version in ['26.2', '26.3']) {
                             .replace('null, color, null)', 'null, color, 0)')
                             .replace('null, 0xFFFFFFFF, null)', 'null, 0xFFFFFFFF, 0)')
                             .replace('WeighedSoundEvents resolve(SoundManager', 'WeighedSoundEvents getOrResolve(SoundManager')
-                            .replace('DefaultTooltipPositioner.INSTANCE, null);', 'DefaultTooltipPositioner.INSTANCE, null, false);')
+                            .replace('DefaultTooltipPositioner.INSTANCE, null);',
+                                    compatibilityMinecraftVersion == '26.4' ? 'DefaultTooltipPositioner.INSTANCE, null, 0);' : 'DefaultTooltipPositioner.INSTANCE, null, false);')
                     if (compatibleLine.contains('Util.getPlatform().openUri(')) {
                         compatibleLine = compatibleLine.replace('Util.getPlatform().openUri(', 'org.lwjgl.sdl.SDLMisc.SDL_OpenURL(String.valueOf(').replace(');', '));')
                     }
@@ -386,7 +571,7 @@ sourceSets.main.resources {
 def commonResourcesOutput = layout.buildDirectory.dir('commonResources')
 
 def compatibilityAdvancements = null
-if (compatibilityMinecraftVersion == '26.3') {
+if (compatibilityMinecraftVersion in ['26.3', '26.4']) {
     def advancementOutput = layout.buildDirectory.dir('generated/advancement-resources')
     compatibilityAdvancements = tasks.register('prepareMinecraft263Advancements', Sync) {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -454,7 +639,7 @@ tasks.register('prepareCommonResources', Sync) {
     duplicatesStrategy = DuplicatesStrategy.FAIL
 }
 
-if (minecraft_version in ['26.2', '26.3']) {
+if (minecraft_version in ['26.2', '26.3', '26.4']) {
     [tasks.named('processResources'), tasks.named('prepareCommonResources')].each { resourceTask ->
         resourceTask.configure {
             inputs.property('compatibilityMinecraftVersion', compatibilityMinecraftVersion)
@@ -462,7 +647,7 @@ if (minecraft_version in ['26.2', '26.3']) {
             if (compatibilityAdvancements != null) {
                 from(compatibilityAdvancements)
             }
-            if (compatibilityMinecraftVersion == '26.3') {
+            if (compatibilityMinecraftVersion in ['26.3', '26.4']) {
                 filesMatching('mca.classtweaker') {
                     filter { String line -> line.replace('loot Ljava/util/List;', 'loot Lnet/minecraft/core/HolderSet;') }
                 }

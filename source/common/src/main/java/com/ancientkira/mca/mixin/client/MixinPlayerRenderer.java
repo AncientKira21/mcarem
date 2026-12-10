@@ -116,6 +116,27 @@ public abstract class MixinPlayerRenderer extends LivingEntityRenderer<LivingEnt
         mca$clothingLayer = new ClothingLayer((AvatarRenderer) (Object) this, mca$createModel(new CubeDeformation(0.0625F)), "normal");
         this.addLayer(mca$clothingLayer);
         this.addLayer(new HairLayer((AvatarRenderer) (Object) this, mca$createHairModel(new CubeDeformation(0.125F))));
+        this.addLayer(new net.minecraft.client.renderer.entity.layers.RenderLayer<AvatarRenderState, PlayerModel>((AvatarRenderer) (Object) this) {
+            @Override
+            public void submit(PoseStack poseStack, SubmitNodeCollector submitNodeCollector, int lightCoords, AvatarRenderState state, float yRot, float xRot) {
+                if (state.isInvisible || !(state instanceof VillagerStateHolder holder)
+                        || !holder.mca$isGeneticsRendererActive() || holder.mca$isVillagerRendererActive()) {
+                    return;
+                }
+                if (!(getParentModel() instanceof PlayerEntityExtendedModel<?> playerModel)) {
+                    return;
+                }
+                Identifier skin = getTextureLocation(state);
+                int overlay = LivingEntityRenderer.getOverlayCoords(state, 0.0F);
+                RenderType renderType = RenderTypes.entityCutout(skin);
+                if (playerModel.breasts.visible) {
+                    submitNodeCollector.submitModelPart(playerModel.breasts, poseStack, renderType, lightCoords, overlay, null);
+                }
+                if (playerModel.breastsWear.visible) {
+                    submitNodeCollector.submitModelPart(playerModel.breastsWear, poseStack, renderType, lightCoords, overlay, null);
+                }
+            }
+        });
 
         // Model-part submissions retain the ModelPart reference until the deferred feature pass.
         // Keep first-person geometry separate from the layer models, which are mutated by queued

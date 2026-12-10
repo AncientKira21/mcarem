@@ -116,3 +116,44 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 base {
     archivesName = "mcarem"
 }
+
+if (minecraft_version == '26.4') {
+    def compatDir = layout.buildDirectory.dir("generated/minecraft-${minecraft_version}/java")
+    def compatTask = tasks.register('prepareNeoForgeCompatibilitySources', Sync) {
+        inputs.dir('src/main/java')
+        inputs.file('build.gradle')
+        from('src/main/java') {
+            include '**/*.java'
+            filesMatching('**/ClientNeoForge.java') {
+                filter { String line ->
+                    def out = line
+                            .replace('import net.neoforged.neoforge.client.event.EntityRenderersEvent;', '')
+                            .replace('import net.neoforged.neoforge.client.event.RegisterParticleProvidersEvent;', '')
+                            .replace('public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {',
+                                    'public static void onRegisterClientRegistries(net.neoforged.neoforge.registries.RegisterEvent event) {\n        if (event.getRegistryKey().equals(net.minecraft.client.core.registries.ClientRegistries.BLOCK_ENTITY_RENDERER)) {\n            event.register(net.minecraft.client.core.registries.ClientRegistries.BLOCK_ENTITY_RENDERER, helper -> {')
+                            .replace('// Entity renderers', '});\n        }\n        if (event.getRegistryKey().equals(net.minecraft.client.core.registries.ClientRegistries.ENTITY_RENDERER)) {\n            event.register(net.minecraft.client.core.registries.ClientRegistries.ENTITY_RENDERER, helper -> {')
+                            .replace('event.registerEntityRenderer(EntitiesMCA.RAIDER_GOLEM, GolemEntityMCARenderer::new);',
+                                    'helper.register(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(EntitiesMCA.RAIDER_GOLEM), (net.minecraft.client.renderer.entity.EntityRendererProvider) GolemEntityMCARenderer::new);\n            });\n        }')
+                            .replace('public static void onRegisterParticles(RegisterParticleProvidersEvent event) {',
+                                    'public static void onRegisterParticles(net.neoforged.neoforge.registries.RegisterEvent event) {\n        if (!event.getRegistryKey().equals(net.minecraft.client.core.registries.ClientRegistries.PARTICLE_PROVIDER)) return;\n        event.register(net.minecraft.client.core.registries.ClientRegistries.PARTICLE_PROVIDER, helper -> {')
+                            .replace('event.registerSpriteSet(ParticleTypesMCA.POS_INTERACTION, InteractionParticle.Factory::new);',
+                                    'helper.register(net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(ParticleTypesMCA.POS_INTERACTION), net.minecraft.client.particle.ParticleResources.instantiateSpriteParticleRegistration(ParticleTypesMCA.POS_INTERACTION, InteractionParticle.Factory::new));\n        });')
+                    out = out.replaceAll(/event\.registerBlockEntityRenderer\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/) {
+                        "helper.register(net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(${it[1]}), (net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider) ${it[2]})"
+                    }
+                    out = out.replaceAll(/event\.registerEntityRenderer\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/) {
+                        "helper.register(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(${it[1]}), (net.minecraft.client.renderer.entity.EntityRendererProvider) ${it[2]})"
+                    }
+                    out = out.replaceAll(/event\.registerSpriteSet\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/) {
+                        "helper.register(net.minecraft.core.registries.BuiltInRegistries.PARTICLE_TYPE.getKey(${it[1]}), net.minecraft.client.particle.ParticleResources.instantiateSpriteParticleRegistration(${it[1]}, ${it[2]}))"
+                    }
+                    out
+                }
+            }
+        }
+        into compatDir
+    }
+    sourceSets.main.java.setSrcDirs([compatDir])
+    tasks.named('compileJava') { dependsOn compatTask }
+    tasks.named('sourcesJar') { dependsOn compatTask }
+}

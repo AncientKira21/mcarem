@@ -2093,7 +2093,9 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     }
 
     protected boolean shouldUsePlayerModel() {
-        return getSelectedPlayerModel() != VillagerLike.PlayerModel.VILLAGER && page.equals("general");
+        VillagerLike.PlayerModel selected = getSelectedPlayerModel();
+        return selected == VillagerLike.PlayerModel.PLAYER
+                || (selected != VillagerLike.PlayerModel.VILLAGER && page.equals("general"));
     }
 
     protected boolean shouldPrintPlayerHint() {

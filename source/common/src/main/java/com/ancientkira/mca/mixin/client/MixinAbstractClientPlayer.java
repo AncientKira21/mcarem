@@ -17,7 +17,7 @@ public abstract class MixinAbstractClientPlayer {
     @Inject(method = "getSkin", at = @At("RETURN"), cancellable = true)
     private void mca$getCustomSkin(CallbackInfoReturnable<PlayerSkin> cir) {
         AbstractClientPlayer player = (AbstractClientPlayer) (Object) this;
-        if (!MCAClient.useGeneticsRenderer(player.getUUID())) {
+        if (!MCAClient.useVillagerRenderer(player.getUUID())) {
             return;
         }
 

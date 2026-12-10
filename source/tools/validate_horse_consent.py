@@ -1,5 +1,5 @@
 from pathlib import Path
-import subprocess,tempfile
+import os,shutil,subprocess,tempfile
 s=(Path(__file__).resolve().parents[1]/'common/src/main/java/com/ancientkira/mca/server/HorseHelp.java').read_text()
 def extract(sig):
  a=s.index(sig);b=s.index('{',a);d=1;e=b+1
@@ -46,6 +46,8 @@ class Checks {
  }
 }
 '''
-j=Path.home()/'.gradle/jdks/eclipse_adoptium-25-aarch64-os_x.2/jdk-25.0.4.1+1/Contents/Home/bin'
+java_home=os.environ.get('JAVA_HOME')
+javac_bin=str(Path(java_home)/'bin'/'javac') if java_home else (shutil.which('javac') or 'javac')
+java_bin=str(Path(java_home)/'bin'/'java') if java_home else (shutil.which('java') or 'java')
 with tempfile.TemporaryDirectory() as t:
- p=Path(t)/'Checks.java';p.write_text(code);subprocess.run([str(j/'javac'),str(p)],check=True);subprocess.run([str(j/'java'),'-cp',t,'Checks'],check=True)
+ p=Path(t)/'Checks.java';p.write_text(code);subprocess.run([javac_bin,str(p)],check=True);subprocess.run([java_bin,'-cp',t,'Checks'],check=True)

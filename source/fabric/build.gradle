@@ -22,10 +22,10 @@ def devJvmArgs = ['--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memor
 
 loom {
     def aw = project(':common').file("src/main/resources/${mod_id}.classtweaker")
-    if (minecraft_version == '26.3') {
+    if (minecraft_version in ['26.3', '26.4']) {
         aw = project(':common').file("compatibility/26.3/${mod_id}.classtweaker")
     }
-    if (aw.exists() || minecraft_version == '26.3') {
+    if (aw.exists() || minecraft_version in ['26.3', '26.4']) {
         accessWidenerPath.set(aw)
     }
 
@@ -93,4 +93,30 @@ sourceSets.configureEach {
 
 base {
     archivesName = "mcarem"
+}
+
+if (minecraft_version == '26.4') {
+    def compatDir = layout.buildDirectory.dir("generated/minecraft-${minecraft_version}/java")
+    def compatTask = tasks.register('prepareFabricCompatibilitySources', Sync) {
+        inputs.dir('src/main/java')
+        inputs.file('build.gradle')
+        from('src/main/java') {
+            include '**/*.java'
+            filesMatching('**/MCAFabricClient.java') {
+                filter { String line ->
+                    def out = line.replaceAll(/\bEntityRenderers\.register\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/) {
+                        "net.minecraft.core.Registry.register(net.minecraft.client.core.registries.BuiltInClientRegistries.ENTITY_RENDERER, net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(${it[1]}), (net.minecraft.client.renderer.entity.EntityRendererProvider) ${it[2]})"
+                    }
+                    out = out.replaceAll(/\bBlockEntityRenderers\.register\(\s*([^,]+)\s*,\s*([^)]+)\s*\)/) {
+                        "net.minecraft.core.Registry.register(net.minecraft.client.core.registries.BuiltInClientRegistries.BLOCK_ENTITY_RENDERER, net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(${it[1]}), (net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider) ${it[2]})"
+                    }
+                    out
+                }
+            }
+        }
+        into compatDir
+    }
+    sourceSets.main.java.setSrcDirs([compatDir])
+    tasks.named('compileJava') { dependsOn compatTask }
+    tasks.named('sourcesJar') { dependsOn compatTask }
 }

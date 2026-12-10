@@ -1,6 +1,7 @@
 package com.ancientkira.mca.client.resources;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.ancientkira.mca.Config;
 import com.ancientkira.mca.MCA;
 import com.ancientkira.mca.client.gui.immersive_library.SkinCache;
 import com.ancientkira.mca.client.render.RainbowColor;
@@ -42,17 +43,24 @@ public class SkinExporter {
                 composite(base, skinId, skinColor);
                 
                 Identifier faceId = getFace(visuals);
-                compositeFace(base, faceId, visuals);
-                
+                boolean eyesOverHair = Config.getInstance().eyesOverHair;
+                if (!eyesOverHair) {
+                    compositeFace(base, faceId, visuals);
+                }
+
                 Identifier clothesId = getClothes(visuals);
                 composite(base, clothesId, 0xFFFFFFFF);
-                
+
                 int hairColor = getHairColor(visuals);
                 for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
                     String identifier = visuals.layeredHair(category);
                     if (!MCA.isBlankString(identifier)) {
                         composite(base, getLibraryOrResourceIdentifier(identifier), hairColor);
                     }
+                }
+
+                if (eyesOverHair) {
+                    compositeFace(base, faceId, visuals);
                 }
                 
                 Path exportDir = Minecraft.getInstance().gameDirectory.toPath().resolve("mca/exported_skins");
@@ -134,6 +142,16 @@ public class SkinExporter {
     }
 
     public static Identifier getFace(VillagerVisuals visuals) {
+        var selected = ImmersiveLibraryIds.contentId(visuals.eyeTexture());
+        if (selected.isPresent() && SkinCache.getImage(selected.getAsInt()).isPresent()) {
+            return SkinCache.getTextureIdentifier(selected.getAsInt());
+        }
+        if (!MCA.isBlankString(visuals.eyeTexture())) {
+            Identifier custom = Identifier.tryParse(visuals.eyeTexture());
+            if (custom != null && Minecraft.getInstance().getResourceManager().getResource(custom).isPresent()) {
+                return custom;
+            }
+        }
         FaceList list = FaceList.getInstance();
         return list == null ? BLINK_FACE : list.pick("normal", visuals.faceGene());
     }
@@ -178,6 +196,16 @@ public class SkinExporter {
     }
 
     public static NativeImage loadTexture(Identifier id) {
+        var cachedContent = ImmersiveLibraryIds.contentId(id.toString());
+        if (cachedContent.isPresent()) {
+            var cached = SkinCache.getImage(cachedContent.getAsInt());
+            if (cached.isPresent()) {
+                NativeImage source = cached.get();
+                NativeImage copy = new NativeImage(source.getWidth(), source.getHeight(), true);
+                copy.copyFrom(source);
+                return copy;
+            }
+        }
         if (id.getNamespace().equals("immersive_library")) {
             try {
                 int contentId = Integer.parseInt(id.getPath());
@@ -239,14 +267,18 @@ public class SkinExporter {
     }
 
     public static void compositeEyeLayer(NativeImage base, NativeImage face, EyeTextureLayers.Layer layer, EyeTextureLayers.Side side, int splitX, int tintColor) {
-        int width = Math.min(base.getWidth(), face.getWidth());
-        int height = Math.min(base.getHeight(), face.getHeight());
-        for (int x = 0; x < width; x++) {
-            if (!EyeTextureLayers.isInSide(x, splitX, side)) {
+        int baseWidth = base.getWidth();
+        int baseHeight = base.getHeight();
+        int faceWidth = face.getWidth();
+        int faceHeight = face.getHeight();
+        for (int x = 0; x < baseWidth; x++) {
+            int fx = (x * faceWidth) / baseWidth;
+            if (!EyeTextureLayers.isInSide(fx, splitX, side)) {
                 continue;
             }
-            for (int y = 0; y < height; y++) {
-                int pixel = face.getPixel(x, y);
+            for (int y = 0; y < baseHeight; y++) {
+                int fy = (y * faceHeight) / baseHeight;
+                int pixel = face.getPixel(fx, fy);
                 int alpha = ARGB.alpha(pixel);
                 if (!EyeTextureLayers.isPixelForLayer(layer, alpha, ARGB.red(pixel), ARGB.green(pixel), ARGB.blue(pixel))) {
                     continue;
