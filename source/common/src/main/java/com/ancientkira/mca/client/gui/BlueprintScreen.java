@@ -118,23 +118,23 @@ public class BlueprintScreen extends ExtendedScreen {
         super(Component.literal("Blueprint"));
     }
 
-    private void saveVillage() {
-        Network.sendToServer(new SaveVillageMessage(village));
+    private void saveVillage(int setting) {
+        Network.sendToServer(new SaveVillageMessage(village, setting));
     }
 
     private void changeTaxes(float d) {
         village.setTaxes(Math.max(0.0f, Math.min(1.0f, village.getTaxes() + d)));
-        saveVillage();
+        saveVillage(SaveVillageMessage.TAXES);
     }
 
     private void changePopulationThreshold(float d) {
         village.setPopulationThreshold(Math.max(0.0f, Math.min(1.0f, village.getPopulationThreshold() + d)));
-        saveVillage();
+        saveVillage(SaveVillageMessage.POPULATION_THRESHOLD);
     }
 
     private void changeMarriageThreshold(float d) {
         village.setMarriageThreshold(Math.max(0.0f, Math.min(1.0f, village.getMarriageThreshold() + d)));
-        saveVillage();
+        saveVillage(SaveVillageMessage.MARRIAGE_THRESHOLD);
     }
 
     private ButtonWidget[] createValueChanger(int x, int y, int w, int h, Consumer<Boolean> onPress, Component tooltip) {
@@ -902,7 +902,7 @@ public class BlueprintScreen extends ExtendedScreen {
             ButtonWidget option = new ButtonWidget(width / 2 - 100, height / 2 - 40 + row * 22, 200, 20,
                     block.getName(), b -> {
                         village.setPathBlock(BuiltInRegistries.BLOCK.getKey(block));
-                        saveVillage();
+                        saveVillage(SaveVillageMessage.PATH_BLOCK);
                         setPage("rules");
                     }, Component.literal(BuiltInRegistries.BLOCK.getKey(block).toString()));
             pathBlockOptions.add(addRenderableWidget(option));

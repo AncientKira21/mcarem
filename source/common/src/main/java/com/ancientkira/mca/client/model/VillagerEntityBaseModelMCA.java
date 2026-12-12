@@ -92,10 +92,6 @@ public class VillagerEntityBaseModelMCA extends HumanoidModel<VillagerRenderStat
         }
 
         CpaVillagerAnimations.apply(this, state);
-        // The primary model also defers its pose for skin/armor passes. Punchy must
-        // still run here so the visible base model is animated and later layers can
-        // capture the same pose.
-        com.ancientkira.mca.compat.PunchyMovesCompat.applyVillagerEmote(this, state);
         CrossbowPoseGuard.repair(this, state);
         if (receivesDeferredAnimationPose && state instanceof VillagerStateHolder holder && holder.mca$getHumanoidModelPose() != null) {
             holder.mca$getHumanoidModelPose().applyTo(this);
@@ -119,6 +115,8 @@ public class VillagerEntityBaseModelMCA extends HumanoidModel<VillagerRenderStat
             rightArm.yRot=-.65F;leftArm.yRot=.65F;
             rightArm.zRot=.20F;leftArm.zRot=-.20F;
         }
+        // Apply after MCA and deferred poses so Punchy animations reach the rendered model.
+        com.ancientkira.mca.compat.PunchyMovesCompat.applyVillagerEmote(this, state);
     }
 
     /** Apply after pack/deferred poses so fear cannot be replaced by an idle animation. */

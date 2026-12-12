@@ -129,6 +129,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     public void setRestingInInfirmary(boolean resting) { entityData.set(INFIRMARY_REST, resting); }
     private static final EntityDataAccessor<Boolean> CAPTIVE = SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.BOOLEAN);
     private long shieldDisabledUntil;
+    private boolean mushroomFieldsPeaceful;
+    @Nullable private BlockPos mushroomEscapeTarget;
     private CompoundTag waterClutchState = new CompoundTag();
     private CompoundTag unseenDeaths = new CompoundTag();
     public CompoundTag getUnseenDeaths() { return unseenDeaths; }
@@ -187,10 +189,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         this.moveControl = this.archerMoveControl;
         genetics.setGender(gender);
         this.setPathfindingMalus(PathType.LAVA, -1.0F);
-        this.setPathfindingMalus(PathType.WATER, 12.0F);
-        this.setPathfindingMalus(PathType.WATER_BORDER, 16.0F);
+        this.setPathfindingMalus(PathType.WATER_BORDER, 8.0F);
         this.setPathfindingMalus(PathType.TRAPDOOR, 8.0F);
         this.setPathfindingMalus(PathType.ON_TOP_OF_TRAPDOOR, 8.0F);
+        this.setPathfindingMalus(PathType.WATER, 16.0F);
+        this.setPathfindingMalus(PathType.FIRE, 24.0F);
         this.getNavigation().setRequiredPathLength((float) Config.getInstance().getVillagerPathfindingDistance());
     }
 
@@ -520,11 +523,22 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         }
         boolean hurt = super.doHurtTarget(level, target);
         if (hurt) {
+            spawnSweepAttackParticles(level);
             attackedEntity(target);
         }
         if (hurt && com.ancientkira.mca.server.InfirmaryCare.emergency(this))
             com.ancientkira.mca.server.InfirmaryCare.tick(this);
         return hurt;
+    }
+
+    private void spawnSweepAttackParticles(ServerLevel level) {
+        if (!onGround() || isSprinting() || !getMainHandItem().is(net.minecraft.tags.ItemTags.SWORDS)) return;
+        double horizontalSpeedSqr = getDeltaMovement().horizontalDistanceSqr();
+        double sweepSpeedLimit = getAttributeValue(Attributes.MOVEMENT_SPEED) * 2.5;
+        if (horizontalSpeedSqr >= sweepSpeedLimit * sweepSpeedLimit) return;
+        float yaw = getYRot() * Mth.DEG_TO_RAD;
+        level.sendParticles(ParticleTypes.SWEEP_ATTACK, getX(), getY() + 1.0, getZ(), 0,
+                -Mth.sin(yaw), 0.0, Mth.cos(yaw), 0.0);
     }
 
     public void onRangedAttackLanded(Entity target) {
@@ -590,6 +604,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (stack.is(ItemsMCA.VILLAGER_EDITOR) && isAlive()) {
             return stack.interactLivingEntity(player, this, hand);
         }
+        // The shield is often in the offhand while MCA receives a MAIN_HAND interaction.
+        // Pass through so the shield can be raised without opening dialogue or trade UI.
+        if (holdsBlockingItem(player)) return InteractionResult.PASS;
         if (isSleeping()) {
             if (!level().isClientSide()) stopSleeping();
             return InteractionResult.SUCCESS;
@@ -628,6 +645,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (stack.is(ItemsMCA.VILLAGER_EDITOR) && isAlive()) {
             return stack.interactLivingEntity(player, this, hand);
         }
+        if (holdsBlockingItem(player)) return InteractionResult.PASS;
         if (!stack.is(TagsMCA.Items.VILLAGER_EGGS) && isAlive() && !isTrading() && !isSleeping() && canInteractWithItemStackInHand(stack)) {
             if (!level().isClientSide()) {
                 boolean hasOffers = hasTradeOffers();
@@ -646,6 +664,11 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             return level().isClientSide() ? InteractionResult.SUCCESS : InteractionResult.CONSUME;
         }
         return InteractionResult.PASS;
+    }
+
+    private static boolean holdsBlockingItem(Player player) {
+        return player.getMainHandItem().has(DataComponents.BLOCKS_ATTACKS)
+                || player.getOffhandItem().has(DataComponents.BLOCKS_ATTACKS);
     }
 
     public void disableCombatShield(int ticks) {
@@ -1425,11 +1448,6 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
         // Run before native travel, so water exists before the landing collision.
         com.ancientkira.mca.server.WaterBucketClutch.tick(this);
-        if (!level().isClientSide()) {
-            boolean waterCombat = com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.combatWaterPursuit(this);
-            setPathfindingMalus(PathType.WATER, waterCombat ? 0.0F : 12.0F);
-            setPathfindingMalus(PathType.WATER_BORDER, waterCombat ? 0.0F : 16.0F);
-        }
         super.aiStep();
         com.ancientkira.mca.server.PowerCoilCompatibility.tick(this);
         com.ancientkira.mca.server.VillageWarfare.tickParticipant(this);
@@ -2338,7 +2356,9 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     private int villageDanceUntil;
 
-    public boolean isVillageDancing() { return tickCount < villageDanceUntil && !getVillagerBrain().isPanicking() && !isInWater() && !isInLava()
+    public boolean isVillageDancing() { return tickCount < villageDanceUntil && !getVillagerBrain().isPanicking()
+            && !isHostile() && !ProfessionsMCA.isRaider(getProfession()) && getProfession() != ProfessionsMCA.OUTLAW
+            && !isKidnapped() && !isInWater() && !isInLava()
             && level().getFluidState(blockPosition()).isEmpty() && level().getFluidState(blockPosition().below()).isEmpty(); }
 
     @Override
@@ -2354,8 +2374,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
             case Status.MCA_VILLAGER_SCREAM -> com.ancientkira.mca.ClientProxy.playVillagerScream(this);
             case Status.MCA_VILLAGER_HURT -> com.ancientkira.mca.ClientProxy.playVillagerHurt(this);
             case Status.MCA_VILLAGER_GREETING -> com.ancientkira.mca.ClientProxy.playVillagerGreeting(this);
-            case Status.MCA_VILLAGER_WELCOME_BACK -> com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), false);
-            case Status.MCA_VILLAGER_GREETING_RELATIVE -> com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), true);
+            case Status.MCA_VILLAGER_WELCOME_BACK -> {
+                if (!isRaiderOrOutlaw()) com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), false);
+            }
+            case Status.MCA_VILLAGER_GREETING_RELATIVE -> {
+                if (!isRaiderOrOutlaw()) com.ancientkira.mca.ClientProxy.playVillagerWelcomeEmote(getId(), true);
+            }
             default -> super.handleEntityEvent(id);
         }
     }
@@ -2589,8 +2613,26 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                 || ProfessionsMCA.isRaider(getProfession()) && !isPeacefulRaider());
     }
 
+    private boolean isRaiderOrOutlaw() {
+        return ProfessionsMCA.isRaider(getProfession()) || getProfession() == ProfessionsMCA.OUTLAW;
+    }
+
     public boolean isPeacefulRaider() {
-        return ProfessionsMCA.isRaider(getProfession()) && (getAgeState() == AgeState.BABY || level().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL);
+        return ProfessionsMCA.isRaider(getProfession()) && (getAgeState() == AgeState.BABY
+                || level().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL || mushroomFieldsPeaceful);
+    }
+
+    public void setMushroomFieldsPeaceful(boolean peaceful) {
+        mushroomFieldsPeaceful = peaceful;
+    }
+
+    @Nullable
+    public BlockPos getMushroomEscapeTarget() {
+        return mushroomEscapeTarget;
+    }
+
+    public void setMushroomEscapeTarget(@Nullable BlockPos target) {
+        mushroomEscapeTarget = target;
     }
 
     //friends will not get slapped in revenge

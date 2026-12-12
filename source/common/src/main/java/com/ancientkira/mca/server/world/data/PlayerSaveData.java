@@ -151,11 +151,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
             resetEntityData();
         }
 
-        CompoundTag proposals = nbt.getCompound("marriageProposals").orElseGet(CompoundTag::new);
-        for (String key : proposals.keySet()) {
-            try { marriageProposals.put(UUID.fromString(key), proposals.getLongOr(key, 0L)); }
-            catch (IllegalArgumentException ignored) { }
-        }
+        // Pending proposals are session state and intentionally do not survive a world reload.
         ListTag inbox = nbt.getList("inbox").orElseGet(ListTag::new);
         this.inbox.addAll(NbtHelper.toList(inbox, e -> new Letter((CompoundTag) e, world.registryAccess())));
     }
@@ -456,9 +452,6 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         nbt.putBoolean("overrideVillageRequirements", overrideVillageRequirements);
         nbt.putString("chatAIPrompt", chatAIPrompt);
         nbt.put("inbox", NbtHelper.fromList(inbox, v -> v.toTag(provider)));
-        CompoundTag proposals = new CompoundTag();
-        marriageProposals.forEach((sender, expires) -> proposals.putLong(sender.toString(), expires));
-        nbt.put("marriageProposals", proposals);
         return nbt;
     }
 

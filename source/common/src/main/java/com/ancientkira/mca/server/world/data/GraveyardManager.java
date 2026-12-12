@@ -130,19 +130,21 @@ public class GraveyardManager extends SavedData {
     }
 
     public Optional<BlockPos> findNearest(BlockPos pos, TombstoneState state, int maxChunkRange) {
+        return findNearest(pos, state, maxChunkRange, candidate -> true);
+    }
+
+    /** Find the closest recorded grave satisfying a predicate without loading its chunk. */
+    public Optional<BlockPos> findNearest(BlockPos pos, TombstoneState state, int maxChunkRange,
+                                          java.util.function.Predicate<BlockPos> allowed) {
         synchronized (tombstones) {
             BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-
-            // first we check the immediate chunk
-            return getChunk(state, getChunkPos(pos), ChunkBase::empty).findNearest(pos, mutable).or(() -> {
-                // then we iterate outwards checking surrounding chunks
-                BlockPos center = new BlockPos(SectionPos.blockToSectionCoord(pos.getX()), 0, SectionPos.blockToSectionCoord(pos.getZ()));
-                return BlockPos.withinManhattanStream(center, maxChunkRange, 0, maxChunkRange)
-                        .mapToLong(chunkPos -> ChunkPos.pack(chunkPos.getX(), chunkPos.getZ()))
-                        .mapToObj(chunk -> getChunk(state, chunk, ChunkBase::empty).findNearest(pos, mutable))
-                        .flatMap(Optional::stream)
-                        .min(Comparator.comparingDouble(candidate -> candidate.distSqr(pos)));
-            });
+            BlockPos center = new BlockPos(SectionPos.blockToSectionCoord(pos.getX()), 0, SectionPos.blockToSectionCoord(pos.getZ()));
+            return BlockPos.withinManhattanStream(center, maxChunkRange, 0, maxChunkRange)
+                    .mapToLong(chunkPos -> ChunkPos.pack(chunkPos.getX(), chunkPos.getZ()))
+                    .mapToObj(chunk -> getChunk(state, chunk, ChunkBase::empty).findNearest(pos, mutable))
+                    .flatMap(Optional::stream)
+                    .filter(allowed)
+                    .min(Comparator.comparingDouble(candidate -> candidate.distSqr(pos)));
         }
     }
 

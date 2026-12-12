@@ -64,7 +64,7 @@ public class AdminCommand {
                 .then(register("assumeNameDead").then(Commands.argument("name", StringArgumentType.string()).executes(AdminCommand::assumeNameDead)))
                 .then(register("assumeUuidDead").then(Commands.argument("uuid", UuidArgument.uuid()).executes(AdminCommand::assumeUuidDead)))
                 .then(register("removeVillageWithId").then(Commands.argument("id", IntegerArgumentType.integer()).executes(AdminCommand::removeVillageWithId)))
-                .then(register("convertVanillaVillagers").then(Commands.argument("radius", IntegerArgumentType.integer()).executes(AdminCommand::convertVanillaVillagers)))
+                .then(register("convertVanillaVillagers").then(Commands.argument("radius", IntegerArgumentType.integer(0)).executes(AdminCommand::convertVanillaVillagers)))
                 .then(register("removeVillage").then(Commands.argument("name", StringArgumentType.string()).executes(AdminCommand::removeVillage)))
                 .then(register("buildingProcessingRate").then(Commands.argument("cooldown", IntegerArgumentType.integer()).executes(AdminCommand::buildingProcessingRate)))
                 .then(register("overrideVillageRequirements")
@@ -154,11 +154,12 @@ public class AdminCommand {
     private static int convertVanillaVillagers(CommandContext<CommandSourceStack> ctx) {
         int radius = IntegerArgumentType.getInteger(ctx, "radius");
         ServerLevel world = ctx.getSource().getLevel();
-        world.getEntities(EntityType.VILLAGER, x -> true).stream().map(Villager.class::cast).forEach(v -> {
-            if (v.distanceTo(ctx.getSource().getEntity()) < radius) {
-                SpawnQueue.getInstance().convert(v);
-            }
-        });
+        var origin = ctx.getSource().getPosition();
+        world.getEntitiesOfClass(Villager.class,
+                new net.minecraft.world.phys.AABB(origin.x - radius, origin.y - radius, origin.z - radius,
+                        origin.x + radius, origin.y + radius, origin.z + radius),
+                v -> v.distanceToSqr(origin) <= (double) radius * radius)
+                .forEach(SpawnQueue.getInstance()::convert);
         return 0;
     }
 
@@ -199,8 +200,8 @@ public class AdminCommand {
         if (collect.isEmpty()) {
             fail("No village with this name exists.", ctx);
         } else if (collect.size() > 1) {
-            success("Village deleted.", ctx);
-            fail("No village with this name exists.", ctx);
+            fail("More than one village has this name. Use /mca-admin removeVillageWithId <id> with one of these IDs: "
+                    + collect.stream().map(village -> Integer.toString(village.getId())).collect(java.util.stream.Collectors.joining(", ")), ctx);
         } else if (VillageManager.get(ctx.getSource().getLevel()).removeVillage(collect.getFirst().getId())) {
             success("Village deleted.", ctx);
         } else {

@@ -63,6 +63,10 @@ public final class AutomaticVillageConflicts extends SavedData {
                 && (node.getProfession() == com.ancientkira.mca.registry.ProfessionsMCA.GUARD
                 || node.getProfession() == com.ancientkira.mca.registry.ProfessionsMCA.ARCHER)).isPresent());
     }
+    private boolean hasLivingResidents(Village village) {
+        var family = FamilyTree.get(world);
+        return village.getResidentsUUIDs().anyMatch(id -> family.getOrEmpty(id).filter(node -> !node.isDeceased()).isPresent());
+    }
     private List<ServerPlayer> audience(Village village) {
         return world.players().stream().filter(player -> !player.isSpectator()
                 && player.blockPosition().distSqr(village.getCenter()) <= VillageWarfare.NEARBY_RANGE * VillageWarfare.NEARBY_RANGE).toList();
@@ -86,10 +90,11 @@ public final class AutomaticVillageConflicts extends SavedData {
             int villageId = warning.getKey();
             Village village = manager.getOrEmpty(villageId).orElse(null);
             var raid = raidIds.containsKey(villageId) ? world.getRaids().get(raidIds.get(villageId)) : null;
-            if (village == null || !Config.getInstance().enableAutomaticVillageRaids || hasMayor(village)
+            boolean abandoned = village == null || !hasLivingResidents(village);
+            if (abandoned || !Config.getInstance().enableAutomaticVillageRaids || hasMayor(village)
                     || world.getDifficulty() == Difficulty.PEACEFUL
                     || !world.getGameRules().get(net.minecraft.world.level.gamerules.GameRules.RAIDS)) {
-                if (raid != null && !raid.hasFirstWaveSpawned()) raid.stop();
+                if (raid != null && (abandoned || !raid.hasFirstWaveSpawned())) raid.stop();
                 cancelRaidWarning(villageId);
                 continue;
             }

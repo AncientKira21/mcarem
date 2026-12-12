@@ -373,9 +373,10 @@ public final class FamilyTreeNode {
         if (newPartner != null || state != RelationshipState.WIDOW) widowedPartner = Util.NIL_UUID;
         //cancel relationship with previous partner
         if (!this.partner.equals(Util.NIL_UUID) && (newPartner == null || !this.partner.equals(newPartner.getUUID()))) {
-            getRoot().getOrEmpty(this.partner).ifPresent(n -> {
+            getRoot().getOrEmpty(this.partner).filter(n -> n.partner.equals(id)).ifPresent(n -> {
                 n.partner = Util.NIL_UUID;
                 n.relationshipState = RelationshipState.SINGLE;
+                n.markDirty();
             });
         }
 
@@ -391,6 +392,13 @@ public final class FamilyTreeNode {
     }
 
     public void updatePartner(FamilyTreeNode spouse) {
+        if (!partner.equals(Util.NIL_UUID) && !partner.equals(spouse.id)) {
+            rootNode.getOrEmpty(partner).filter(previous -> previous.partner.equals(id)).ifPresent(previous -> {
+                previous.partner = Util.NIL_UUID;
+                previous.relationshipState = RelationshipState.SINGLE;
+                previous.markDirty();
+            });
+        }
         widowedPartner = Util.NIL_UUID;
         this.partner = spouse.id();
         this.relationshipState = spouse.isPlayer ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER;

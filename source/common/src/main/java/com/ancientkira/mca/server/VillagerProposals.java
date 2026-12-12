@@ -22,6 +22,7 @@ public final class VillagerProposals {
     private VillagerProposals() { }
 
     public static boolean eligible(VillagerEntityMCA villager, ServerPlayer player) {
+        if (!Config.getInstance().enableVillagerMarriageProposals || !Config.getInstance().enableVillagerMailingPlayers) return false;
         PlayerSaveData data = PlayerSaveData.get(player);
         var relationship = villager.getRelationships();
         return villager.isAlive() && !villager.isRemoved() && !villager.isHostile() && !villager.isInfected()

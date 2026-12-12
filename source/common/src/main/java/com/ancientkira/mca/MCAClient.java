@@ -33,6 +33,15 @@ public class MCAClient {
         ClientSkinCatalog.sync();
     }
 
+    public static void onLogout() {
+        playerData.clear();
+        playerCollisionScales.clear();
+        playerDataRequests.clear();
+        ClientSkinCatalog.clear();
+        com.ancientkira.mca.client.gui.immersive_library.SkinCache.clearSessionTextures();
+        com.ancientkira.mca.client.render.DynamicSkinCache.clear();
+    }
+
     public static Optional<VillagerLike<?>> getPlayerData(UUID uuid) {
         if (!isPlayerRendererAllowed() && !needsPlayerDataForDimensions()) {
             return Optional.empty();

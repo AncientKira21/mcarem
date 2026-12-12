@@ -14,5 +14,11 @@ public class VillagerRenderState extends ZombieRenderState {
     public float dancePhase;
     public boolean isCastingSpell;
     public boolean isKidnapped;
+    public boolean mcaNoEmotes;
     public float panicAnimationProgress;
+    public net.minecraft.world.item.ItemStack mcaMainHandItem = net.minecraft.world.item.ItemStack.EMPTY;
+    public net.minecraft.world.item.ItemStack mcaOffHandItem = net.minecraft.world.item.ItemStack.EMPTY;
+    public float mcaAttackProgress;
+    public float mcaForward, mcaBackward, mcaStrafeLeft, mcaStrafeRight;
+    public boolean mcaJumping, mcaHurt, mcaAttacking;
 }

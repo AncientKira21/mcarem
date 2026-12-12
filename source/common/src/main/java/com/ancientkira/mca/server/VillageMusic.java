@@ -244,6 +244,14 @@ public final class VillageMusic {
             person.getNavigation().stop();
             courier = null;
         }
+        boolean hasDanceOrders = ORDERS.values().stream()
+                .anyMatch(order -> order.villageId() == village.getId() && order.dance());
+        boolean playbackActive = jukebox != null && world.hasChunkAt(jukebox)
+                && world.getBlockEntity(jukebox) instanceof JukeboxBlockEntity playing
+                && (isPlaybackCopy(playing.getTheItem())
+                    || com.ancientkira.mca.compat.DiscCordMusic.isDisc(playing.getTheItem())
+                        && playing.getTheItem() != stoppedDisc);
+        if (hasDanceOrders && !playbackActive) end();
         // Notice manually played DiscCord music too, when no store owns the music selection.
         if ((jukebox==null || !(world.getBlockEntity(jukebox) instanceof JukeboxBlockEntity current)
                 || current.getTheItem().isEmpty()) && Math.floorMod(now + village.getId(),100)==0

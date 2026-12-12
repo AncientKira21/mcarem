@@ -30,6 +30,17 @@ public final class PunchyMovesCompat {
 
     private static Method libEmotesMethod;
     private static Method libClipMethod;
+    private static Method libActionMethod;
+    private static Method libClipForMethod;
+    private static Method libHandedClipForMethod;
+    private static Method libHandedActionMethod;
+    private static Method libLocomotionMethod;
+    private static Method handedAnimationClipMethod;
+    private static Method handedAnimationMirrorMethod;
+    private static Method locomotionClipClipMethod;
+    private static Method locomotionClipMultiplierMethod;
+    private static Method locomotionClipAddMethod;
+    private static Method locomotionClipReverseMethod;
     private static Method catalogEntriesMethod;
     private static Method emoteIdMethod;
     private static Method emoteDisplayNameMethod;
@@ -47,9 +58,10 @@ public final class PunchyMovesCompat {
     private static final Map<Integer, EmoteRef> DANCE_CHOICES = new ConcurrentHashMap<>();
 
     private record EmoteRef(String clipName, String faceName) {}
+    private record HandedClip(Object clip, boolean mirror) {}
     private record ActiveEmote(String clipName, String faceName, long startMs, long durationMs) {}
     public record FacePose(float leftLid, float rightLid, float pupilX, float pupilY) {}
-    private record Playback(String clipName, String faceName, float timeSec, boolean forceLoop) {}
+    private record Playback(String clipName, Object clip, String faceName, float timeSec, boolean forceLoop) {}
 
     private PunchyMovesCompat() {}
 
@@ -72,6 +84,15 @@ public final class PunchyMovesCompat {
             Class<?> libCls = Class.forName("punchymoves.client.animation.AnimationLibrary");
             libEmotesMethod = libCls.getMethod("emotes");
             libClipMethod = libCls.getMethod("clip", String.class);
+            try {
+                libActionMethod = libCls.getMethod("action", String.class);
+                libClipForMethod = libCls.getMethod("clipFor", net.minecraft.world.item.ItemStack.class, String.class);
+                libHandedClipForMethod = libCls.getMethod("handedClipFor", net.minecraft.world.item.ItemStack.class, String.class, boolean.class);
+                libHandedActionMethod = libCls.getMethod("handedAction", String.class, boolean.class);
+                libLocomotionMethod = libCls.getMethod("locomotion", String.class, Map.class);
+            } catch (NoSuchMethodException ignored) {
+                // Older Moves versions can still provide emotes even when their clip-binding API differs.
+            }
 
             Class<?> catalogCls = Class.forName("punchymoves.client.animation.AnimationLibrary$EmoteCatalog");
             catalogEntriesMethod = catalogCls.getMethod("entries");
@@ -83,6 +104,17 @@ public final class PunchyMovesCompat {
             emoteFaceMethod = emoteCls.getMethod("face");
 
             Class<?> clipCls = Class.forName("punchymoves.client.animation.AnimationLibrary$Clip");
+            try {
+                handedAnimationClipMethod = Class.forName("punchymoves.client.animation.AnimationLibrary$HandedAnimation").getMethod("clip");
+                handedAnimationMirrorMethod = Class.forName("punchymoves.client.animation.AnimationLibrary$HandedAnimation").getMethod("mirror");
+                Class<?> locomotionClipCls = Class.forName("punchymoves.client.animation.AnimationLibrary$LocomotionClip");
+                locomotionClipClipMethod = locomotionClipCls.getMethod("clip");
+                locomotionClipMultiplierMethod = locomotionClipCls.getMethod("multiplier");
+                locomotionClipAddMethod = locomotionClipCls.getMethod("add");
+                locomotionClipReverseMethod = locomotionClipCls.getMethod("reverse");
+            } catch (ReflectiveOperationException ignored) {
+                // Optional full-body player-animation bridge; retain the existing emote bridge.
+            }
             clipLengthMethod = clipCls.getMethod("length");
             clipLoopMethod = clipCls.getMethod("loop");
             clipSampleMethod = clipCls.getMethod("sample", String.class, float.class);
@@ -154,22 +186,46 @@ public final class PunchyMovesCompat {
     private static EmoteRef getOrPickDanceEmote(Object lib, int villagerId) {
         EmoteRef cached = DANCE_CHOICES.get(villagerId);
         if (cached != null) return cached;
-        EmoteRef shuuba = findEmote(lib, "Shuuba Dance", "shuuba_dance", "shuuba");
-        EmoteRef staticDance = findEmote(lib, "Static", "static");
-        EmoteRef chosen;
-        if (shuuba != null && staticDance != null) {
-            chosen = ThreadLocalRandom.current().nextInt(4) == 0 ? staticDance : shuuba;
-        } else {
-            chosen = shuuba != null ? shuuba : staticDance;
+        try {
+            Object catalog = libEmotesMethod.invoke(lib);
+            Object entriesObj = catalog == null ? null : catalogEntriesMethod.invoke(catalog);
+            if (entriesObj instanceof List<?> entries) {
+                List<EmoteRef> candidates = new java.util.ArrayList<>();
+                for (Object entry : entries) {
+                    String id = normalize((String) emoteIdMethod.invoke(entry));
+                    String display = normalize((String) emoteDisplayNameMethod.invoke(entry));
+                    String label = id + " " + display;
+                    if (!(label.contains("dance") || label.contains("shuffle") || label.contains("groove"))
+                            || label.contains("shuuba") || label.contains("shuba")) continue;
+                    String animation = (String) emoteAnimationMethod.invoke(entry);
+                    if (animation == null || animation.isBlank()) continue;
+                    String face = (String) emoteFaceMethod.invoke(entry);
+                    candidates.add(new EmoteRef(animation, face == null ? "" : face));
+                }
+                if (!candidates.isEmpty()) {
+                    EmoteRef chosen = candidates.get(ThreadLocalRandom.current().nextInt(candidates.size()));
+                    DANCE_CHOICES.put(villagerId, chosen);
+                    return chosen;
+                }
+            }
+            // The common example pack only includes this dance. Keep it available as a
+            // fallback, but only while MCA has explicitly put a non-hostile villager
+            // into its jukebox dance state.
+            EmoteRef shuuba = findEmote(lib, "Shuuba Dance", "shuuba_dance", "shuuba");
+            if (shuuba != null) DANCE_CHOICES.put(villagerId, shuuba);
+            return shuuba;
+        } catch (ReflectiveOperationException ignored) {
         }
-        if (chosen != null) {
-            DANCE_CHOICES.put(villagerId, chosen);
-        }
-        return chosen;
+        return null;
+    }
+
+    private static boolean shouldDance(VillagerRenderState state) {
+        return state != null && !state.mcaNoEmotes && state.isVillageDancing && !state.isKidnapped && !state.isPassenger
+                && state.panicAnimationProgress <= 0.0F;
     }
 
     public static boolean isDancingWithEmote(VillagerRenderState state) {
-        if (state == null || state.danceStyle <= 0 || !ensureInit()) return false;
+        if (!shouldDance(state) || !ensureInit()) return false;
         try {
             Object lib = animationsField.get(null);
             if (lib == null) return false;
@@ -182,7 +238,7 @@ public final class PunchyMovesCompat {
     }
 
     public static String getActiveFaceExpression(VillagerRenderState state) {
-        if (state == null || !ensureInit()) return "";
+        if (state == null || state.mcaNoEmotes || !ensureInit()) return "";
         VillagerVisuals visuals = VillagerStateHolder.require(state).mca$getVisuals();
         if (visuals == null) return "";
         int id = visuals.entityId();
@@ -190,9 +246,11 @@ public final class PunchyMovesCompat {
         if (active != null && System.currentTimeMillis() - active.startMs() < active.durationMs()) {
             return active.faceName();
         }
-        if (state.danceStyle > 0) {
+        if (shouldDance(state)) {
             EmoteRef dance = DANCE_CHOICES.get(id);
             if (dance != null) return dance.faceName();
+        } else {
+            DANCE_CHOICES.remove(id);
         }
         return "";
     }
@@ -235,7 +293,8 @@ public final class PunchyMovesCompat {
             if (lib == null) return null;
             Playback playback = playback(state, lib, visuals.entityId());
             if (playback == null) return null;
-            Object clip = libClipMethod.invoke(lib, playback.clipName());
+            Object clip = playback.clip() != null ? playback.clip()
+                    : (playback.clipName() == null ? null : libClipMethod.invoke(lib, playback.clipName()));
             if (clip == null) return null;
             float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
             float time = playback.timeSec();
@@ -291,14 +350,270 @@ public final class PunchyMovesCompat {
         long now = System.currentTimeMillis();
         ActiveEmote active = ACTIVE_EMOTES.get(id);
         if (active != null && now - active.startMs() < active.durationMs()) {
-            return new Playback(active.clipName(), active.faceName(), (now - active.startMs()) / 1000.0F, false);
+            return new Playback(active.clipName(), null, active.faceName(), (now - active.startMs()) / 1000.0F, false);
         }
         if (active != null) ACTIVE_EMOTES.remove(id);
-        if (state.danceStyle > 0) {
+        if (shouldDance(state)) {
             EmoteRef dance = getOrPickDanceEmote(lib, id);
-            if (dance != null) return new Playback(dance.clipName(), dance.faceName(), state.ageInTicks / 20.0F, true);
+            if (dance != null) return new Playback(dance.clipName(), null, dance.faceName(), state.ageInTicks / 20.0F, true);
         } else DANCE_CHOICES.remove(id);
+        return resolveBodyFacePlayback(state, lib);
+    }
+
+    private static Playback resolveBodyFacePlayback(VillagerRenderState state, Object lib) throws ReflectiveOperationException {
+        if (state.isKidnapped || state.isCastingSpell || state.panicAnimationProgress > 0
+                || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING)) return null;
+        float time = state.ageInTicks / 20.0F;
+        Object clip = null;
+        if (state.mcaHurt) clip = resolveActionClip(lib, "hurt_forward", "hurt");
+        else if (state.mcaClimbing) clip = resolveActionClip(lib, "climbing", "climb");
+        else if (state.isVisuallySwimming || state.mcaInWater) clip = resolveActionClip(lib, "swimming", "swim");
+        else if (state.mcaFalling) clip = resolveActionClip(lib, "falling", "fall");
+        else if (state.mcaJumping) clip = resolveActionClip(lib, "jump");
+        else if (state.isCrouching) clip = resolveActionClip(lib, "crouch", "sneak");
+        if (clip == null) {
+            float speed = Math.max(0.0F, state.walkAnimationSpeed);
+            if (speed > 0.02F) {
+                Map<String, Float> vars = buildLocomotionVariables(state);
+                List<?> loco = resolveLocomotion(lib, vars,
+                        state.mcaRunning ? "sprinting" : state.isCrouching ? "crouching" : "walking",
+                        "walking");
+                if (loco != null && !loco.isEmpty() && locomotionClipClipMethod != null) {
+                    clip = locomotionClipClipMethod.invoke(loco.get(0));
+                }
+                if (clip == null) {
+                    String fallback = state.mcaStrafeLeft > state.mcaStrafeRight ? "sidestep_left"
+                            : state.mcaStrafeRight > state.mcaStrafeLeft ? "sidestep_right" : "normal_forward";
+                    clip = resolveActionClip(lib, fallback);
+                }
+            } else {
+                clip = resolveActionClip(lib, "idle");
+            }
+        }
+        return clip == null ? null : new Playback(null, clip, "", time, false);
+    }
+
+    private static Map<String, Float> buildLocomotionVariables(VillagerRenderState state) {
+        Map<String, Float> variables = new java.util.HashMap<>();
+        float speed = Math.max(0.0F, state.walkAnimationSpeed);
+        float crouch = state.isCrouching ? 1.0F : 0.0F;
+        float sprint = state.mcaRunning ? 1.0F : 0.0F;
+        float swimming = (state.isVisuallySwimming || state.mcaInWater) ? 1.0F : 0.0F;
+        variables.put("limb_speed", speed);
+        variables.put("ground_speed", speed);
+        variables.put("crouch_modifier", crouch);
+        variables.put("is_crouching", crouch);
+        variables.put("is_sneaking", crouch);
+        variables.put("sprint_weight", sprint);
+        variables.put("is_sprinting", sprint);
+        variables.put("is_swimming", swimming);
+        variables.put("in_water", state.mcaInWater ? 1.0F : 0.0F);
+        variables.put("is_falling", state.mcaFalling ? 1.0F : 0.0F);
+        variables.put("is_jumping", state.mcaJumping ? 1.0F : 0.0F);
+        variables.put("is_climbing", state.mcaClimbing ? 1.0F : 0.0F);
+        variables.put("is_on_ground", (!state.mcaFalling && !state.mcaJumping && !state.mcaClimbing) ? 1.0F : 0.0F);
+        variables.put("rare_run", 0.0F);
+        variables.put("sprint_elapsed", 0.0F);
+        variables.put("locomotion_phase", state.walkAnimationPos);
+        variables.put("stride_distance", state.walkAnimationPos);
+        variables.put("forward", state.mcaForward);
+        variables.put("backward", state.mcaBackward);
+        variables.put("left", state.mcaStrafeLeft);
+        variables.put("right", state.mcaStrafeRight);
+        variables.put("direction_weight", Math.min(1.0F, speed));
+        variables.put("age", state.ageInTicks / 20.0F);
+        return variables;
+    }
+
+    private static Object resolveActionClip(Object lib, String... names) throws ReflectiveOperationException {
+        for (String name : names) {
+            if (name == null || name.isBlank()) continue;
+            if (libActionMethod != null) {
+                Object clip = libActionMethod.invoke(lib, name);
+                if (clip != null) return clip;
+            }
+            if (libClipMethod != null) {
+                Object clip = libClipMethod.invoke(lib, name);
+                if (clip != null) return clip;
+            }
+        }
         return null;
+    }
+
+    private static List<?> resolveLocomotion(Object lib, Map<String, Float> variables, String... states) throws ReflectiveOperationException {
+        if (libLocomotionMethod == null) return List.of();
+        for (String stateName : states) {
+            if (stateName == null || stateName.isBlank()) continue;
+            Object clips = libLocomotionMethod.invoke(lib, stateName, variables);
+            if (clips instanceof List<?> list && !list.isEmpty()) return list;
+        }
+        return List.of();
+    }
+
+    private static HandedClip resolveHandedItemClip(Object lib, net.minecraft.world.item.ItemStack stack,
+                                                    boolean leftArm, String... actions) throws ReflectiveOperationException {
+        for (String action : actions) {
+            if (libHandedClipForMethod != null && handedAnimationClipMethod != null && handedAnimationMirrorMethod != null) {
+                HandedClip handed = resolveHanded(libHandedClipForMethod.invoke(lib, stack, action, leftArm));
+                if (handed != null && handed.clip() != null) return handed;
+            }
+            if (libClipForMethod != null) {
+                Object clip = libClipForMethod.invoke(lib, stack, action);
+                if (clip != null) return new HandedClip(clip, false);
+            }
+        }
+        return null;
+    }
+
+    /** Applies Punchy! Moves' player clip bindings (including packs like Fluid & Foolish) to MCA's matching humanoid pose. */
+    private static void applyPunchyPlayerAnimations(VillagerEntityBaseModelMCA model, VillagerRenderState state,
+                                                    Object lib) throws ReflectiveOperationException {
+        if (libActionMethod == null && libLocomotionMethod == null && libClipMethod == null) return;
+        if (state.isPassenger || state.isKidnapped || state.isCastingSpell || state.panicAnimationProgress > 0
+                || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING) || state.isVillageDancing) return;
+
+        Map<String, Float> variables = buildLocomotionVariables(state);
+        float speed = Math.max(0.0F, state.walkAnimationSpeed);
+        boolean moving = speed > 0.02F;
+        if (moving) {
+            String primaryState = (state.isVisuallySwimming || state.mcaInWater) ? "swimming"
+                    : state.mcaRunning ? "sprinting"
+                    : state.isCrouching ? "crouching" : "walking";
+            List<?> locomotion = resolveLocomotion(lib, variables, primaryState, "walking");
+            boolean applied = false;
+            if (locomotionClipClipMethod != null && locomotionClipMultiplierMethod != null
+                    && locomotionClipAddMethod != null && locomotionClipReverseMethod != null) {
+                for (Object resolved : locomotion) {
+                    Object clip = locomotionClipClipMethod.invoke(resolved);
+                    float weight = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
+                    float time = state.ageInTicks / 20.0F;
+                    if ((Boolean) locomotionClipReverseMethod.invoke(resolved) && clip != null) {
+                        float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
+                        if (length > 0.0F) time = length - (time % length);
+                    }
+                    applyTimedClip(model, clip, time, weight, false, false, true);
+                    Object additive = locomotionClipAddMethod.invoke(resolved);
+                    if (additive != null) applyTimedClip(model, additive, state.ageInTicks / 20.0F, weight, false);
+                    applied |= clip != null;
+                }
+            }
+            if (!applied) {
+                String direction = state.mcaStrafeLeft > state.mcaStrafeRight ? "sidestep_left"
+                        : state.mcaStrafeRight > state.mcaStrafeLeft ? "sidestep_right"
+                        : state.mcaRunning ? "sprint"
+                        : state.isCrouching ? "crouch_walk" : "normal_forward";
+                Object moveClip = resolveActionClip(lib, direction, "normal_forward", "walk");
+                applyTimedClip(model, moveClip, state.ageInTicks / 20.0F, 1.0F, false, false, true);
+                if (state.mcaRunning) applyTimedClip(model, resolveActionClip(lib, "sprint_add"), state.ageInTicks / 20.0F, 1.0F, false);
+            }
+        } else {
+            Object idleClip = resolveActionClip(lib, "idle");
+            if (idleClip != null) {
+                applyTimedClip(model, idleClip, state.ageInTicks / 20.0F, 1.0F, false, false, true);
+            } else {
+                List<?> idleLoco = resolveLocomotion(lib, variables, "idle");
+                if (!idleLoco.isEmpty() && locomotionClipClipMethod != null && locomotionClipMultiplierMethod != null) {
+                    for (Object resolved : idleLoco) {
+                        Object clip = locomotionClipClipMethod.invoke(resolved);
+                        float weight = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
+                        applyTimedClip(model, clip, state.ageInTicks / 20.0F, weight, false, false, true);
+                    }
+                }
+            }
+        }
+
+        // Apply the matching body action while swimming, climbing, falling, or jumping.
+        if (state.mcaClimbing) applyTimedClip(model, resolveActionClip(lib, "climbing", "climb"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        else if (state.isVisuallySwimming || state.mcaInWater)
+            applyTimedClip(model, resolveActionClip(lib, "swimming", "swim"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        else if (state.mcaFalling) applyTimedClip(model, resolveActionClip(lib, "falling", "fall"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        else if (state.mcaJumping) applyTimedClip(model, resolveActionClip(lib, "jump"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        if (state.mcaHurt) applyTimedClip(model, resolveActionClip(lib, "hurt_forward", "hurt"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        if (state.isCrouching) applyTimedClip(model, resolveActionClip(lib, "crouch", "sneak"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+
+        boolean leftArmAction = state.mainArm == net.minecraft.world.entity.HumanoidArm.LEFT;
+        net.minecraft.world.item.ItemStack hand = state.mcaMainHandItem;
+        if (!state.isUsingItem) {
+            if (!hand.isEmpty()) {
+                HandedClip hold = resolveHandedItemClip(lib, hand, leftArmAction, "hold", "idle");
+                if (hold != null) applyTimedClip(model, hold.clip(), state.ageInTicks / 20.0F, 1.0F, false, hold.mirror(), true);
+            }
+            if (!state.mcaOffHandItem.isEmpty()) {
+                HandedClip offHold = resolveHandedItemClip(lib, state.mcaOffHandItem, !leftArmAction, "hold", "idle");
+                if (offHold != null) applyTimedClip(model, offHold.clip(), state.ageInTicks / 20.0F, 1.0F, false, offHold.mirror(), true);
+            }
+        } else {
+            boolean useLeftArm = (state.mainArm == net.minecraft.world.entity.HumanoidArm.LEFT)
+                    == (state.useItemHand == net.minecraft.world.InteractionHand.MAIN_HAND);
+            net.minecraft.world.item.ItemStack usedStack = state.useItemHand == net.minecraft.world.InteractionHand.OFF_HAND
+                    ? state.mcaOffHandItem : hand;
+            HandedClip use = resolveHandedItemClip(lib, usedStack, useLeftArm, "use", "charge", "hold");
+            if (use == null && libHandedActionMethod != null) {
+                use = new HandedClip(libHandedActionMethod.invoke(lib, "use", useLeftArm), false);
+            }
+            if (use != null && use.clip() != null) applyTimedClip(model, use.clip(), state.ageInTicks / 20.0F, 1.0F, false, use.mirror(), true);
+        }
+
+        if (state.mcaSwinging && state.mcaAttackProgress > 0.0F) {
+            Object attack = null;
+            boolean mirror = false;
+            String combatAction = state.mcaAttacking ? "attack" : "mining";
+            String fallbackAction = state.mcaAttacking ? "mining" : "attack";
+            for (String action : List.of("throw", "release", combatAction, fallbackAction)) {
+                HandedClip handedAttack = resolveHandedItemClip(lib, hand, leftArmAction, action);
+                if (handedAttack != null && handedAttack.clip() != null) {
+                    attack = handedAttack.clip();
+                    mirror = handedAttack.mirror();
+                    break;
+                }
+                if (libHandedActionMethod != null) attack = libHandedActionMethod.invoke(lib, action, leftArmAction);
+                if (attack == null) attack = resolveActionClip(lib, action);
+                if (attack != null) break;
+            }
+            if (attack != null) {
+                float attackTime = ((Number) clipLengthMethod.invoke(attack)).floatValue()
+                        * Mth.clamp(state.mcaAttackProgress, 0.0F, 1.0F);
+                applyTimedClip(model, attack, attackTime, 1.0F, false, mirror, true);
+            }
+        }
+    }
+
+    private static HandedClip resolveHanded(Object value) throws ReflectiveOperationException {
+        return value == null ? null : new HandedClip(handedAnimationClipMethod.invoke(value),
+                (Boolean) handedAnimationMirrorMethod.invoke(value));
+    }
+
+    private static void applyTimedClip(VillagerEntityBaseModelMCA model, Object clip, float timeSec,
+                                       float weight, boolean forceLoop) throws ReflectiveOperationException {
+        applyTimedClip(model, clip, timeSec, weight, forceLoop, false);
+    }
+
+    private static void applyTimedClip(VillagerEntityBaseModelMCA model, Object clip, float timeSec,
+                                       float weight, boolean forceLoop, boolean mirror) throws ReflectiveOperationException {
+        applyTimedClip(model, clip, timeSec, weight, forceLoop, mirror, false);
+    }
+
+    private static void applyTimedClip(VillagerEntityBaseModelMCA model, Object clip, float timeSec,
+                                       float weight, boolean forceLoop, boolean mirror, boolean replace) throws ReflectiveOperationException {
+        if (clip == null || weight <= 0.0001F) return;
+        float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
+        if (length > 0.0F) {
+            if (forceLoop || (Boolean) clipLoopMethod.invoke(clip)) timeSec = timeSec % length;
+            else timeSec = Math.min(timeSec, length);
+        }
+        applyBonePose(clip, "root", model.root(), timeSec, weight, mirror, replace);
+        applyBonePose(clip, "head", model.head, timeSec, weight, mirror, replace);
+        boolean waistTrack = ((Map<?, ?>) clipBonesMethod.invoke(clip)).containsKey("waist");
+        if (waistTrack) {
+            applyBonePose(clip, "waist", model.body, timeSec, weight, mirror, replace);
+            applyBonePose(clip, "body", model.body, timeSec, weight, mirror, false);
+        } else {
+            applyBonePose(clip, "body", model.body, timeSec, weight, mirror, replace);
+        }
+        applyBonePose(clip, "right_arm", model.rightArm, timeSec, weight, mirror, replace);
+        applyBonePose(clip, "left_arm", model.leftArm, timeSec, weight, mirror, replace);
+        applyBonePose(clip, "right_leg", model.rightLeg, timeSec, weight, mirror, replace);
+        applyBonePose(clip, "left_leg", model.leftLeg, timeSec, weight, mirror, replace);
     }
 
     /**
@@ -315,6 +630,13 @@ public final class PunchyMovesCompat {
             Object lib = animationsField.get(null);
             if (lib == null) return;
 
+            applyPunchyPlayerAnimations(model, state, lib);
+            if (state.mcaNoEmotes) {
+                ACTIVE_EMOTES.remove(id);
+                DANCE_CHOICES.remove(id);
+                return;
+            }
+
             long now = System.currentTimeMillis();
             ActiveEmote active = ACTIVE_EMOTES.get(id);
             String clipName = null;
@@ -326,7 +648,7 @@ public final class PunchyMovesCompat {
                 timeSec = (now - active.startMs()) / 1000.0F;
             } else {
                 ACTIVE_EMOTES.remove(id);
-                if (state.danceStyle > 0) {
+                if (shouldDance(state)) {
                     EmoteRef dance = getOrPickDanceEmote(lib, id);
                     if (dance != null) {
                         clipName = dance.clipName();
@@ -353,6 +675,7 @@ public final class PunchyMovesCompat {
 
             applyBonePose(clip, "root", model.root(), timeSec);
             applyBonePose(clip, "head", model.head, timeSec);
+            applyBonePose(clip, "waist", model.body, timeSec);
             applyBonePose(clip, "body", model.body, timeSec);
             applyBonePose(clip, "right_arm", model.rightArm, timeSec);
             applyBonePose(clip, "left_arm", model.leftArm, timeSec);
@@ -363,26 +686,63 @@ public final class PunchyMovesCompat {
     }
 
     private static void applyBonePose(Object clip, String bone, ModelPart part, float timeSec) throws ReflectiveOperationException {
-        Object pose = clipSampleMethod.invoke(clip, bone, timeSec);
+        applyBonePose(clip, bone, part, timeSec, 1.0F);
+    }
+
+    private static void applyBonePose(Object clip, String bone, ModelPart part, float timeSec, float weight) throws ReflectiveOperationException {
+        applyBonePose(clip, bone, part, timeSec, weight, false);
+    }
+
+    private static void applyBonePose(Object clip, String bone, ModelPart part, float timeSec, float weight, boolean mirror) throws ReflectiveOperationException {
+        applyBonePose(clip, bone, part, timeSec, weight, mirror, false);
+    }
+
+    private static void applyBonePose(Object clip, String bone, ModelPart part, float timeSec, float weight,
+                                     boolean mirror, boolean replace) throws ReflectiveOperationException {
+        String sourceBone = mirror && bone.equals("right_arm") ? "left_arm"
+                : mirror && bone.equals("left_arm") ? "right_arm" : bone;
+        if (replace && !((Map<?, ?>) clipBonesMethod.invoke(clip)).containsKey(sourceBone)) return;
+        Object pose = clipSampleMethod.invoke(clip, sourceBone, timeSec);
         if (pose == null) return;
         Vector3f pos = (Vector3f) posePositionMethod.invoke(pose);
         Vector3f rot = (Vector3f) poseRotationMethod.invoke(pose);
         Vector3f scale = (Vector3f) poseScaleMethod.invoke(pose);
+        if (replace) {
+            var base = part.getInitialPose();
+            float targetX = part.x + (pos == null ? 0.0F : pos.x * (mirror ? -1.0F : 1.0F));
+            float targetY = part.y + (pos == null ? 0.0F : pos.y);
+            float targetZ = part.z + (pos == null ? 0.0F : pos.z);
+            float targetXRot = base.xRot() + (rot == null ? 0.0F : rot.x * Mth.DEG_TO_RAD);
+            float targetYRot = base.yRot() + (rot == null ? 0.0F : rot.y * Mth.DEG_TO_RAD * (mirror ? -1.0F : 1.0F));
+            float targetZRot = base.zRot() + (rot == null ? 0.0F : rot.z * Mth.DEG_TO_RAD * (mirror ? -1.0F : 1.0F));
+            part.x += (targetX - part.x) * weight;
+            part.y += (targetY - part.y) * weight;
+            part.z += (targetZ - part.z) * weight;
+            part.xRot += (targetXRot - part.xRot) * weight;
+            part.yRot += (targetYRot - part.yRot) * weight;
+            part.zRot += (targetZRot - part.zRot) * weight;
+            if (scale != null) {
+                part.xScale *= 1.0F + (scale.x - 1.0F) * weight;
+                part.yScale *= 1.0F + (scale.y - 1.0F) * weight;
+                part.zScale *= 1.0F + (scale.z - 1.0F) * weight;
+            }
+            return;
+        }
         if (pos != null) {
-            part.x += pos.x;
-            part.y += pos.y;
-            part.z += pos.z;
+            part.x += pos.x * (mirror ? -1.0F : 1.0F) * weight;
+            part.y += pos.y * weight;
+            part.z += pos.z * weight;
         }
         if (rot != null) {
             // Punchy clip rotations are expressed in degrees; ModelPart uses radians.
-            part.xRot += rot.x * Mth.DEG_TO_RAD;
-            part.yRot += rot.y * Mth.DEG_TO_RAD;
-            part.zRot += rot.z * Mth.DEG_TO_RAD;
+            part.xRot += rot.x * Mth.DEG_TO_RAD * weight;
+            part.yRot += rot.y * Mth.DEG_TO_RAD * weight * (mirror ? -1.0F : 1.0F);
+            part.zRot += rot.z * Mth.DEG_TO_RAD * weight * (mirror ? -1.0F : 1.0F);
         }
         if (scale != null) {
-            part.xScale *= scale.x;
-            part.yScale *= scale.y;
-            part.zScale *= scale.z;
+            part.xScale *= 1.0F + (scale.x - 1.0F) * weight;
+            part.yScale *= 1.0F + (scale.y - 1.0F) * weight;
+            part.zScale *= 1.0F + (scale.z - 1.0F) * weight;
         }
     }
 }

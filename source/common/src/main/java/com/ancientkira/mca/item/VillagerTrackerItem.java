@@ -72,7 +72,9 @@ public class VillagerTrackerItem extends Item {
             GlobalPos pos = stack.get(DataComponentsMCA.TRACKER_POS);
             if (pos != null) {
                 LocalPlayer player = Minecraft.getInstance().player;
-                if (player != null) {
+                consumer.accept(Component.translatable(this.getDescriptionId() + ".dimension",
+                        pos.dimension().identifier().toString()).withStyle(ChatFormatting.ITALIC));
+                if (player != null && player.level().dimension() == pos.dimension()) {
                     int precision = 5;
                     int distance = ((int) Math.sqrt(pos.pos().distToCenterSqr(player.position()))) / precision * precision;
                     consumer.accept(Component.translatable(this.getDescriptionId() + ".distance", distance).withStyle(ChatFormatting.ITALIC));

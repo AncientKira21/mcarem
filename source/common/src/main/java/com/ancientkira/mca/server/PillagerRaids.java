@@ -2,6 +2,7 @@ package com.ancientkira.mca.server;
 
 import com.ancientkira.mca.entity.VillagerEntityMCA;
 import com.ancientkira.mca.registry.ProfessionsMCA;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
@@ -14,6 +15,7 @@ import net.minecraft.world.entity.raid.Raider;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.raid.Raid;
+import net.minecraft.world.level.biome.Biomes;
 
 import java.util.*;
 
@@ -56,6 +58,16 @@ public final class PillagerRaids {
     }
 
     public static void update(Raid raid, ServerLevel world) {
+        if (world.getGameTime() % 20 == 0
+                && com.ancientkira.mca.server.world.data.VillageManager.get(world)
+                .findNearestVillage(raid.getCenter(), 0).isPresent()) {
+            var center = net.minecraft.world.phys.Vec3.atCenterOf(raid.getCenter());
+            var bounds = net.minecraft.world.phys.AABB.ofSize(center, 96.0, 48.0, 96.0);
+            boolean hasResidents = !world.getEntitiesOfClass(Villager.class, bounds, villager ->
+                    villager.isAlive() && (!(villager instanceof VillagerEntityMCA person)
+                            || !ProfessionsMCA.isRaider(person.getProfession()))).isEmpty();
+            if (!hasResidents) raid.stop();
+        }
         Set<VillagerEntityMCA> members = MEMBERS.get(raid);
         if (members == null) return;
         if (raid.isOver() || raid.isStopped()) {
@@ -77,6 +89,7 @@ public final class PillagerRaids {
         RaiderSocial.tickSelfRedemption(person);
         if (!ProfessionsMCA.isRaider(person.getProfession())) return;
         ServerLevel world = (ServerLevel) person.level();
+        boolean fleeingMushroomFields = tickMushroomFieldsEscape(person, world);
         boolean peaceful = person.isPeacefulRaider();
         Boolean previous = PEACEFUL_STATES.put(person, peaceful);
         if (previous == null || previous != peaceful) {
@@ -86,7 +99,7 @@ public final class PillagerRaids {
             person.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
             person.getBrain().eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
             person.getBrain().eraseMemory(MemoryModuleType.NEAREST_HOSTILE);
-            person.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+            if (!fleeingMushroomFields) person.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
             person.getBrain().eraseMemory(MemoryModuleType.PATH);
             person.getBrain().eraseMemory(MemoryModuleType.LOOK_TARGET);
             person.getBrain().eraseMemory(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY);
@@ -104,6 +117,15 @@ public final class PillagerRaids {
             person.refreshBrain(world);
         }
         if (peaceful) { RaiderSocial.updatePursuitSpeed(person); return; }
+        if (fleeingMushroomFields) {
+            BlockPos escapeTarget = person.getMushroomEscapeTarget();
+            if (escapeTarget != null) {
+                person.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                        new WalkTarget(new BlockPosTracker(escapeTarget), 0.8F, 0));
+            }
+            RaiderSocial.updatePursuitSpeed(person);
+            return;
+        }
         RaiderSocial.updatePursuitSpeed(person);
         RaiderCombat.tick(person);
         Integer id = RAID_IDS.get(person);
@@ -119,6 +141,61 @@ public final class PillagerRaids {
                         new WalkTarget(new BlockPosTracker(raid.getCenter()), 0.65F, 8));
             }
         }
+    }
+
+    /** Raiders leave Mushroom Fields, where hostile mobs are not meant to remain active. */
+    private static boolean tickMushroomFieldsEscape(VillagerEntityMCA person, ServerLevel world) {
+        BlockPos origin = person.blockPosition();
+        if (!world.getBiome(origin).is(Biomes.MUSHROOM_FIELDS)) {
+            if (person.getMushroomEscapeTarget() != null) {
+                person.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+                person.getNavigation().stop();
+            }
+            person.setMushroomFieldsPeaceful(false);
+            person.setMushroomEscapeTarget(null);
+            return false;
+        }
+
+        person.getBrain().eraseMemory(MemoryModuleType.ATTACK_TARGET);
+        person.getBrain().eraseMemory(MemoryModuleType.HURT_BY_ENTITY);
+        person.getBrain().eraseMemory(MemoryModuleType.NEAREST_HOSTILE);
+        person.getBrain().eraseMemory(com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.NEAREST_GUARD_ENEMY);
+
+        if (person.tickCount % 20 != 0 && person.getMushroomEscapeTarget() != null) {
+            return !person.isPeacefulRaider();
+        }
+
+        BlockPos destination = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (int radius = 8; radius <= 32; radius += 4) {
+            for (int direction = 0; direction < 16; direction++) {
+                double angle = direction * (Math.PI / 8.0);
+                int x = origin.getX() + (int) Math.round(Math.cos(angle) * radius);
+                int z = origin.getZ() + (int) Math.round(Math.sin(angle) * radius);
+                BlockPos candidate = new BlockPos(x, origin.getY(), z);
+                if (!world.hasChunkAt(candidate) || world.getBiome(candidate).is(Biomes.MUSHROOM_FIELDS)) continue;
+                var path = person.getNavigation().createPath(candidate, 0);
+                if (path == null || !path.canReach()) continue;
+                double distance = origin.distSqr(candidate);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    destination = path.getTarget();
+                }
+            }
+            if (destination != null) break;
+        }
+
+        if (destination == null) {
+            person.setMushroomFieldsPeaceful(true);
+            person.setMushroomEscapeTarget(null);
+            person.getBrain().eraseMemory(MemoryModuleType.WALK_TARGET);
+            person.getNavigation().stop();
+            return false;
+        }
+
+        person.setMushroomFieldsPeaceful(false);
+        person.setMushroomEscapeTarget(destination);
+        return true;
     }
 
     public static Optional<Raid> getRaid(VillagerEntityMCA person) {

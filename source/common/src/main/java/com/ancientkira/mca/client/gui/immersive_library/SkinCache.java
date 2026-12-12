@@ -69,6 +69,7 @@ public class SkinCache {
     private static final Map<Integer, Long> retryAfter = new ConcurrentHashMap<>();
     private static final Map<Integer, LiteContent> descriptions = new ConcurrentHashMap<>();
     private static final java.util.concurrent.atomic.AtomicLong REVISION = new java.util.concurrent.atomic.AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicLong SESSION_GENERATION = new java.util.concurrent.atomic.AtomicLong();
     public static boolean failed(int id) { return System.currentTimeMillis() < retryAfter.getOrDefault(id, 0L); }
     public static long revision() { return REVISION.get(); }
     public static Optional<LiteContent> description(int id) { return Optional.ofNullable(descriptions.get(id)); }
@@ -166,6 +167,7 @@ public class SkinCache {
     }
 
     private static void load(int contentid, int currentVersion, boolean texture) {
+        long generation = SESSION_GENERATION.get();
         int loadedVersion = cachedVersions.getOrDefault(contentid, -1);
         if (textureIdentifiers.containsKey(contentid) && (currentVersion < 0 || loadedVersion >= currentVersion)
                 && (contentid < 0 || descriptions.containsKey(contentid))) return;
@@ -224,6 +226,9 @@ public class SkinCache {
                         eyeCoverage.get(contentid), accessoryCoverage.get(contentid));
                 rememberCoverage(contentid, coverage);
                 write(contentid + ".coverage.json", gson.toJson(coverage));
+                if (generation != SESSION_GENERATION.get()) {
+                    decoded.close(); image = null; requested.remove(contentid); return;
+                }
                 if (!texture) {
                     decoded.close();
                     image = null;
@@ -234,6 +239,10 @@ public class SkinCache {
                 int finalVersion = contentid < 0 ? Math.max(1, currentVersion) : version;
                 Minecraft.getInstance().execute(() -> {
                     try {
+                        if (generation != SESSION_GENERATION.get()) {
+                            decoded.close();
+                            return;
+                        }
                         Identifier identifier = Identifier.fromNamespaceAndPath("immersive_library", Integer.toString(contentid));
                         Minecraft.getInstance().getTextureManager().register(identifier,
                                 new DynamicTexture(() -> "immersive_library/" + contentid, decoded));
@@ -309,5 +318,20 @@ public class SkinCache {
 
     public static boolean isLoaded(int contentid) {
         return textureIdentifiers.containsKey(contentid);
+    }
+
+    /** Release session GPU textures while keeping the downloaded files on disk. */
+    public static void clearSessionTextures() {
+        SESSION_GENERATION.incrementAndGet();
+        Runnable clear = () -> {
+            var manager = Minecraft.getInstance().getTextureManager();
+            textureIdentifiers.values().forEach(manager::release);
+            textureIdentifiers.clear(); images.clear(); metas.clear(); cachedVersions.clear(); loadedOrder.clear();
+            requested.clear(); retryAfter.clear(); fullCoverage.clear(); eyeCoverage.clear(); accessoryCoverage.clear();
+            classificationVersions.clear(); completeSkins.clear(); eyeTextures.clear();
+            REVISION.incrementAndGet();
+        };
+        Minecraft client = Minecraft.getInstance();
+        if (client.isSameThread()) clear.run(); else client.execute(clear);
     }
 }

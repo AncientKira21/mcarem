@@ -9,6 +9,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.level.pathfinder.PathComputationType;
 import net.minecraft.world.level.pathfinder.PathType;
@@ -119,6 +120,7 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
     @Override
     public int getNeighbors(Node[] nodes, Node origin) {
         int nodeCount = super.getNeighbors(nodes, origin);
+        nodeCount = rejectScaffoldFrameDrops(nodes, nodeCount, origin);
         if (this.mob instanceof com.ancientkira.mca.entity.VillagerEntityMCA person
                 && person.getAgeState() != com.ancientkira.mca.entity.ai.relationship.AgeState.BABY) {
             for (Direction direction : Direction.Plane.HORIZONTAL) {
@@ -150,6 +152,40 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
         }
 
         return filterRoadNeighbors(nodes, nodeCount);
+    }
+
+    /** Prevent ground paths from dropping through the bottom plate of suspended scaffolding. */
+    private int rejectScaffoldFrameDrops(Node[] nodes, int nodeCount, Node origin) {
+        int writeIndex = 0;
+        for (int i = 0; i < nodeCount; i++) {
+            Node candidate = nodes[i];
+            if (candidate == null || dropsThroughScaffoldFrame(origin, candidate)) {
+                continue;
+            }
+            nodes[writeIndex++] = candidate;
+        }
+        for (int i = writeIndex; i < nodeCount; i++) {
+            nodes[i] = null;
+        }
+        return writeIndex;
+    }
+
+    private boolean dropsThroughScaffoldFrame(Node origin, Node destination) {
+        if (destination.y >= origin.y
+                || isClimbable(origin.x, origin.y, origin.z)
+                || isClimbable(destination.x, destination.y, destination.z)) {
+            return false;
+        }
+
+        for (int y = origin.y; y > destination.y; y--) {
+            BlockPos pos = this.collisionPos.set(destination.x, y, destination.z);
+            BlockState state = this.currentContext.getBlockState(pos);
+            if (state.is(net.minecraft.world.level.block.Blocks.SCAFFOLDING)
+                    && state.getValue(ScaffoldingBlock.BOTTOM)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int filterRoadNeighbors(Node[] nodes, int count) {
@@ -258,10 +294,10 @@ public class MCAWalkNodeEvaluator extends WalkNodeEvaluator {
                 && (combatWaterRoutes || TerrainSafety.solidFloor(context.level(), pos))) return PathType.WALKABLE;
         if (TrapdoorNavigation.canOpen(context.level(),pos)) return PathType.WALKABLE;
         // Movement controls also query this evaluator after done() has cleared its mob.
-        boolean allowWater = villageWaterRoutes || combatWaterRoutes || context.level().getFluidState(context.mobPosition()).is(FluidTags.WATER);
+        boolean allowWater = villageWaterRoutes || combatWaterRoutes || hotTubWaterRoute
+                || context.level().getFluidState(context.mobPosition()).is(FluidTags.WATER);
         boolean avoidWater = !allowWater;
-        if (type == PathType.LAVA
-                || avoidWater && type == PathType.WATER) return PathType.BLOCKED;
+        if (type == PathType.LAVA || avoidWater && type == PathType.WATER) return PathType.BLOCKED;
         // A villager already beside a hazard must be able to follow dry tiles out.
         if (TerrainSafety.dangerousEdge(context.level(), pos, avoidWater)
                 && !TerrainSafety.dangerousEdge(context.level(), context.mobPosition(), avoidWater)) {

@@ -1,6 +1,5 @@
 package com.ancientkira.mca.server;
 
-import it.unimi.dsi.fastutil.objects.Object2LongArrayMap;
 import com.ancientkira.mca.Config;
 import com.ancientkira.mca.entity.ai.relationship.EntityRelationship;
 import com.ancientkira.mca.entity.ai.relationship.RelationshipState;
@@ -17,6 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.*;
 
@@ -29,10 +29,8 @@ public class ServerInteractionManager {
      */
     private final Map<UUID, List<UUID>> proposals = new HashMap<>();
 
-    /**
-     * List of UUIDs that initiated procreation mapped to the time the request expires.
-     */
-    private final Object2LongArrayMap<UUID> procreateMap = new Object2LongArrayMap<>();
+    private record PendingProcreation(UUID spouse, long expiresAt) {}
+    private final Map<UUID, PendingProcreation> procreateMap = new HashMap<>();
 
 
     private ServerInteractionManager() {
@@ -50,11 +48,7 @@ public class ServerInteractionManager {
         com.ancientkira.mca.MCA.getServer().ifPresent(server -> {
             if (server.overworld().getGameTime() % 20 == 0) Corpses.tick(server.overworld());
         });
-        List<UUID> removals = new ArrayList<>();
-        procreateMap.keySet().stream()
-                .filter((k) -> procreateMap.getLong(k) < System.currentTimeMillis())
-                .forEach(removals::add);
-        removals.forEach(procreateMap::removeLong);
+        procreateMap.values().removeIf(request -> request.expiresAt() < System.currentTimeMillis());
     }
 
     public void onPlayerJoin(ServerPlayer player) {
@@ -295,15 +289,22 @@ public class ServerInteractionManager {
         senderData.getPartner().filter(e -> e instanceof Player).map(Player.class::cast).ifPresentOrElse(spouse -> {
             // If the spouse is online and has previously sent a procreation request that hasn't expired, we can continue.
             // Otherwise, we notify the spouse that they must also enter the command.
-            if (!procreateMap.containsKey(spouse.getUUID())) {
-                procreateMap.put(sender.getUUID(), System.currentTimeMillis() + 10000);
+            PendingProcreation pending = procreateMap.get(spouse.getUUID());
+            if (pending == null || pending.expiresAt() < System.currentTimeMillis()
+                    || !pending.spouse().equals(sender.getUUID())) {
+                procreateMap.put(sender.getUUID(), new PendingProcreation(spouse.getUUID(), System.currentTimeMillis() + 10000));
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
-                // On success, add a randomly generated baby to the original requester.
+                procreateMap.remove(spouse.getUUID());
+                ItemStack baby = BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong());
+                if (!spouse.getInventory().add(baby)) {
+                    MutableComponent message = Component.translatable("server.procreationNoRoom");
+                    failMessage(sender, message);
+                    failMessage(spouse, message);
+                    return;
+                }
                 successMessage(sender, Component.translatable("server.procreationSuccessful"));
                 successMessage(spouse, Component.translatable("server.procreationSuccessful"));
-
-                spouse.addItem(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()));
             }
         }, () -> failMessage(sender, Component.translatable("server.spouseNotPresent")));
     }

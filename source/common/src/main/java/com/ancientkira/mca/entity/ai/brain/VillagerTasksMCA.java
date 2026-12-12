@@ -231,8 +231,7 @@ public class VillagerTasksMCA {
                 Pair.of(0, new ConditionalTask<>(new Swim(0.8F), (VillagerEntityMCA v) ->
                         com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.canControlWater(v)
                                 && !com.ancientkira.mca.server.UnderwaterVillageSupport.isAroundUnderwaterVillage(v.level(), v.blockPosition())
-                                && !com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.active(v) && (!(v.getNavigation() instanceof com.ancientkira.mca.entity.ai.navigation.MCAGroundPathNavigation navigation)
-                                || !navigation.isControllingFluid()))),
+                                && !com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.active(v))),
                 Config.getInstance().useSmarterDoorAI ? Pair.of(0, new SmarterOpenDoorsTask()) : Pair.of(0, InteractWithDoor.create()),
                 Pair.of(96, new PanicShelterTask()),
                 Pair.of(98, new com.ancientkira.mca.server.VillagerHangouts.Activity()),
@@ -399,6 +398,8 @@ public class VillagerTasksMCA {
                 Pair.of(2, new ConditionalTask<>(SetWalkTargetAwayFrom.entity(MemoryModuleType.NEAREST_HOSTILE, f, 6, false), (VillagerEntityMCA v) -> !hasMovementOrder(v) && !com.ancientkira.mca.server.VillageWarfare.isFunFighting(v))),
                 Pair.of(2, new ConditionalTask<>(SetWalkTargetAwayFrom.entity(MemoryModuleType.HURT_BY_ENTITY, f, 6, false), (VillagerEntityMCA v) -> !hasMovementOrder(v) && !com.ancientkira.mca.server.VillageWarfare.isFunFighting(v))),
                 Pair.of(3, new ConditionalTask<>(VillageBoundRandomStroll.create(f, 2, 2), (VillagerEntityMCA v) -> !hasMovementOrder(v) && !com.ancientkira.mca.server.VillageWarfare.isFunFighting(v))),
+                // Fall back to omni-directional safe-ground escape when the narrow village-biased stroll cannot clear a local hazard.
+                Pair.of(4, RandomStroll.stroll(f, 6, 4)),
                 getMinimalLookBehavior()
         );
     }
@@ -736,6 +737,8 @@ public class VillagerTasksMCA {
                 Pair.of(1, SetWalkTargetAwayFrom.entity(MemoryModuleType.NEAREST_HOSTILE, f, 6, false)),
                 Pair.of(1, SetWalkTargetAwayFrom.entity(MemoryModuleType.HURT_BY_ENTITY, f, 6, false)),
                 Pair.of(3, VillageBoundRandomStroll.create(f, 2, 2)),
+                // Fall back to omni-directional safe-ground escape when the narrow village-biased stroll cannot clear a local hazard.
+                Pair.of(4, RandomStroll.stroll(f, 6, 4)),
                 getMinimalLookBehavior()
         );
     }

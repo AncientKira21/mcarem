@@ -98,21 +98,21 @@ public class Command {
                 .then(register("verify").then(Commands.argument("email", StringArgumentType.greedyString()).executes(Command::verify)))
                 .then(register("chatAI")
                         .executes(Command::chatAIHelp)
-                        .then(Commands.literal("context").requires(ChatAIContext::canEdit).executes(Command::openChatAIContext))
+                        .then(Commands.literal("context").requires(Commands.hasPermission(Commands.LEVEL_ALL)).executes(Command::openChatAIContext))
                         .then(Commands.literal("disable")
-                                .requires(Command::canAccessLocalAiCommands)
+                                .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                                 .executes(Command::disableChatAI))
                         .then(Commands.literal("default")
-                                .requires(Command::canAccessLocalAiCommands)
+                                .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                                 .executes(c -> Command.enableChatAI(c, "default", (new Config()).villagerChatAIEndpoint, "")))
                         .then(Commands.literal("player2")
-                                .requires(Command::canAccessLocalAiCommands)
+                                .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                                 .executes(Command::setupPlayer2))
                         .then(register("inworldAI")
-                                .requires(Command::canAccessLocalAiCommands)
+                                .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                                 .then(register("keys")
                                         .then(Commands.argument("api_key", StringArgumentType.string())
-                                                .executes(c -> Command.inworldAIKey(c.getArgument("api_key", String.class)))))
+                                                .executes(c -> Command.inworldAIKey(c, c.getArgument("api_key", String.class)))))
                                 .then(register("addCharacter")
                                         .then(Commands.argument("villager_name", StringArgumentType.string())
                                                 .then(Commands.argument("character_endpoint", StringArgumentType.string())
@@ -122,14 +122,14 @@ public class Command {
                                 )
                         )
                         .then(Commands.argument("model", StringArgumentType.string())
-                                .requires(Command::canAccessLocalAiCommands)
+                                .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                                 .executes(c -> Command.enableChatAI(c, c.getArgument("model", String.class), (new Config()).villagerChatAIEndpoint, ""))
                                 .then(Commands.argument("endpoint", StringArgumentType.string())
                                         .executes(c -> Command.enableChatAI(c, c.getArgument("model", String.class), c.getArgument("endpoint", String.class), ""))
                                         .then(Commands.argument("token", StringArgumentType.string())
                                                 .executes(c -> Command.enableChatAI(c, c.getArgument("model", String.class), c.getArgument("endpoint", String.class), c.getArgument("token", String.class)))))))
                 .then(register("tts")
-                        .requires(Command::isSingleplayer)
+                        .requires(Commands.hasPermission(Commands.LEVEL_ALL))
                         .then(Commands.literal("default").executes(ctx -> ttsEnable(ctx, "default")))
                         .then(Commands.literal("elevenlabs").executes(ctx -> ttsEnable(ctx, "elevenlabs"))
                                 .then(Commands.argument("api_key", StringArgumentType.string()).executes(ctx -> {
@@ -252,6 +252,10 @@ public class Command {
 
     private static int openChatAIContext(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
+        if (!ChatAIContext.canEdit(player)) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Optional<VillagerEntityMCA> villager = ChatAI.findClosestVillager(player);
         Optional<Village> village = villager.flatMap(Village::findNearest);
         if (village.isEmpty()) village = VillageManager.get(player.level()).findNearestVillage(player);
@@ -266,7 +270,11 @@ public class Command {
         return 1;
     }
 
-    private static int inworldAIKey(String apiKey) {
+    private static int inworldAIKey(CommandContext<CommandSourceStack> ctx, String apiKey) {
+        if (!canAccessLocalAiCommands(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Config.getInstance().inworldAIToken = apiKey;
         Config.getInstance().save();
         return 0;
@@ -274,6 +282,10 @@ public class Command {
 
     private static int inworldAICharacter(CommandContext<CommandSourceStack> ctx, String name, String endpoint) {
         ServerPlayer player = ctx.getSource().getPlayer();
+        if (player == null || !canAccessLocalAiCommands(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Optional<VillagerEntityMCA> optionalVillager = ChatAI.findVillagerInArea(player, name);
         optionalVillager.ifPresent(v -> {
             Config.getInstance().inworldAIResourceNames.put(v.getUUID(), endpoint);
@@ -284,6 +296,10 @@ public class Command {
     }
 
     private static int enableChatAI(CommandContext<CommandSourceStack> ctx, String model, String endpoint, String token) {
+        if (!canAccessLocalAiCommands(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Config.getInstance().enableVillagerChatAI = true;
         Config.getInstance().villagerChatAIModel = model;
         Config.getInstance().villagerChatAIEndpoint = endpoint;
@@ -301,6 +317,10 @@ public class Command {
     }
 
     private static int disableChatAI(CommandContext<CommandSourceStack> c) {
+        if (!canAccessLocalAiCommands(c.getSource())) {
+            sendMessage(c, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Config.getInstance().enableVillagerChatAI = false;
         Config.getInstance().save();
         sendMessage(c, "command.chat_ai.disabled");
@@ -308,6 +328,10 @@ public class Command {
     }
 
     private static int setupPlayer2(CommandContext<CommandSourceStack> ctx) {
+        if (!canAccessLocalAiCommands(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         // Use player2s endpoint
         Config.getInstance().enableVillagerChatAI = true;
         Config.getInstance().villagerChatAIModel = "player2";
@@ -327,6 +351,10 @@ public class Command {
     }
 
     private static int ttsEnable(CommandContext<CommandSourceStack> ctx, String model) {
+        if (!isSingleplayer(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Config.getInstance().enableOnlineTTS = true;
         Config.getInstance().onlineTTSModel = model;
         Config.getInstance().save();
@@ -335,6 +363,10 @@ public class Command {
     }
 
     private static int ttsDisable(CommandContext<CommandSourceStack> ctx) {
+        if (!isSingleplayer(ctx.getSource())) {
+            sendMessage(ctx, Component.translatable("command.no_permission").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         Config.getInstance().enableOnlineTTS = false;
         Config.getInstance().save();
 

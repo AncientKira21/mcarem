@@ -105,31 +105,48 @@ public class SpawnQueue {
         // The chunk loaded check apparently does not function properly in this context, this is shown by villagers spawning fine without it, but NEVER spawn with it if far away and JUST generated.
         Villager ve = villagerSpawnQueue.poll();
         if (ve != null) {
-            ve.discard();
-            VillagerEntityMCA villager = VillagerFactory.newVillager(ve.level())
+            ServerLevel world = (ServerLevel) ve.level();
+            EntitySpawnReason reason = ((IVillagerEntity) ve).mca$getSpawnReason();
+            VillagerEntityMCA villager = VillagerFactory.newVillager(world)
                     .withName(ve.hasCustomName() ? ve.getName().getString() : null)
                     .withGender(Gender.getRandom())
                     .withAge(ve.getAge())
                     .withPosition(ve)
                     .withType(ve.getVillagerData().type().value())
                     .withProfession(ve.getVillagerData().profession().value(), ve.getVillagerData().level(), ve.getOffers())
-                    .spawn(((IVillagerEntity) ve).mca$getSpawnReason());
-
+                    .build(reason);
+            villager.finalizeSpawn(world, world.getCurrentDifficultyAt(villager.blockPosition()), reason, null);
             copyPastaIntensifies(villager, ve);
+            if (world.addFreshEntity(villager)) {
+                releaseVanillaVillagerPois(ve, world);
+                ve.discard();
+            } else {
+                villager.discard();
+                villagerSpawnQueue.add(ve);
+            }
         }
 
         ZombieVillager zve = zombieVillagerSpawnQueue.poll();
         if (zve != null) {
-            zve.discard();
-            ZombieVillagerEntityMCA villager = ZombieVillagerFactory.newVillager(zve.level())
+            ServerLevel world = (ServerLevel) zve.level();
+            EntitySpawnReason reason = ((IVillagerEntity) zve).mca$getSpawnReason();
+            ZombieVillagerEntityMCA villager = ZombieVillagerFactory.newVillager(world)
                     .withName(zve.hasCustomName() ? zve.getName().getString() : null)
                     .withGender(Gender.getRandom())
                     .withPosition(zve)
                     .withType(zve.getVillagerData().type().value())
                     .withProfession(zve.getVillagerData().profession().value(), zve.getVillagerData().level())
-                    .spawn(((IVillagerEntity) zve).mca$getSpawnReason());
-
+                    .build(reason);
+            var villagerData = villager.getVillagerData();
+            villager.finalizeSpawn(world, world.getCurrentDifficultyAt(villager.blockPosition()), reason, null);
+            villager.setVillagerData(villagerData);
             copyPastaIntensifies(villager, zve);
+            if (world.addFreshEntity(villager)) {
+                zve.discard();
+            } else {
+                villager.discard();
+                zombieVillagerSpawnQueue.add(zve);
+            }
         }
 
         Zombie ze = zombieSpawnList.poll();
@@ -232,6 +249,19 @@ public class SpawnQueue {
         }
     }
 
+    /** Free the vanilla villager's claimed POIs after its MCA replacement is safely in the world. */
+    private static void releaseVanillaVillagerPois(Villager villager, ServerLevel world) {
+        for (var memory : java.util.List.of(
+                net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME,
+                net.minecraft.world.entity.ai.memory.MemoryModuleType.JOB_SITE,
+                net.minecraft.world.entity.ai.memory.MemoryModuleType.POTENTIAL_JOB_SITE,
+                net.minecraft.world.entity.ai.memory.MemoryModuleType.MEETING_POINT)) {
+            villager.getBrain().getMemoryInternal(memory)
+                    .filter(pos -> pos.dimension() == world.dimension())
+                    .ifPresent(pos -> world.getPoiManager().release(pos.pos()));
+        }
+    }
+
     public boolean addVillager(Entity entity) {
         if (entity.getClass() == net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader.class
                 && Config.getInstance().overwriteOriginalWanderingTraders && entity.level() instanceof ServerLevel
@@ -304,6 +334,8 @@ public class SpawnQueue {
     }
 
     public void convert(Villager villager) {
-        villagerSpawnQueue.add(villager);
+        if (!villager.isRemoved() && !villagerSpawnQueue.contains(villager)) {
+            villagerSpawnQueue.add(villager);
+        }
     }
 }

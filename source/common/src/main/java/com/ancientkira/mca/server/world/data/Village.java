@@ -108,6 +108,9 @@ public class Village implements Iterable<Building> {
         name = v.getString("name").orElse(name);
         chatAIPrompt = v.getString("chatAIPrompt").orElse("");
         taxes = v.getFloat("taxesFloat").orElse(0.0f);
+        v.getList("storageBuffer").ifPresent(items -> items.forEach(item ->
+                ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), item)
+                        .result().filter(stack -> !stack.isEmpty()).ifPresent(storageBuffer::add)));
         beds = v.getInt("beds").orElse(0);
         reputation = NbtHelper.toMap(v.getCompound("reputation").orElseGet(CompoundTag::new), UUID::fromString, i ->
                 NbtHelper.toMap((CompoundTag) i, UUID::fromString, i2 -> i2.asInt().orElse(0))
@@ -861,6 +864,11 @@ public class Village implements Iterable<Building> {
         v.putString("name", name);
         v.putString("chatAIPrompt", chatAIPrompt);
         v.putFloat("taxesFloat", taxes);
+        ListTag storedTaxes = new ListTag();
+        storageBuffer.stream().filter(stack -> !stack.isEmpty()).forEach(stack ->
+                ItemStack.CODEC.encodeStart(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), stack)
+                        .result().ifPresent(storedTaxes::add));
+        v.put("storageBuffer", storedTaxes);
         v.putInt("beds", beds);
         v.put("reputation", NbtHelper.fromMap(new CompoundTag(), reputation, UUID::toString, i ->
                 NbtHelper.fromMap(new CompoundTag(), i, UUID::toString, IntTag::valueOf)

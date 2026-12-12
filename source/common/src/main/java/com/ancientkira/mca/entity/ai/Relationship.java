@@ -159,7 +159,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
             ServerLevel world = (ServerLevel) entity.level();
 
             // look for a gravestone
-            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(), GraveyardManager.TombstoneState.EMPTY, 10);
+            Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(),
+                    GraveyardManager.TombstoneState.EMPTY, 10, world::hasChunkAt);
 
             // if no one was found, try to place one
             if ((beRemembered || beLoved) && nearest.isEmpty()) {

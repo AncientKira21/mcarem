@@ -17,7 +17,8 @@ class MCAMoveControl extends MoveControl {
 
     protected final boolean isClimbNavigationActive() {
         return this.mob.getNavigation() instanceof MCAGroundPathNavigation navigation
-                && (navigation.isControllingClimbable() || navigation.isControllingJump() || navigation.isControllingFluid());
+                && (navigation.isControllingClimbableMovement() || navigation.isControllingJump()
+                    || navigation.isControllingFluid());
     }
 
     @Override
@@ -60,7 +61,8 @@ class MCAMoveControl extends MoveControl {
         }
 
         if (this.mob.isInWater() && this.mob.isSwimming()
-                && com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.canControlWater(this.mob)) {
+                && this.mob instanceof com.ancientkira.mca.entity.VillagerEntityMCA person
+                && com.ancientkira.mca.entity.ai.navigation.UnderwaterNavigation.active(person)) {
             if (this.operation == Operation.MOVE_TO) {
                 this.mob.setJumping(false);
                 this.mob.setXxa(0); this.mob.setZza(0); this.mob.setYya(0);

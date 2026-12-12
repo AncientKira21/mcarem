@@ -154,6 +154,27 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
             }
         }
         state.mcaSwinging = entity.getAttackAnim(partialTicks) > 0;
+        state.mcaAttackProgress = entity.getAttackAnim(partialTicks);
+        state.mcaJumping = !entity.onGround() && !state.mcaFalling && entity.getDeltaMovement().y > 0.1;
+        state.mcaHurt = entity.hurtTime > 0;
+        state.mcaAttacking = entity.getTarget() != null && entity.getTarget().isAlive();
+        state.mcaMainHandItem = entity.getMainHandItem().copy();
+        state.mcaOffHandItem = entity.getOffhandItem().copy();
+        var movement = entity.getDeltaMovement();
+        float yaw = entity.getYRot() * net.minecraft.util.Mth.DEG_TO_RAD;
+        float forward = (float) (-movement.x * net.minecraft.util.Mth.sin(yaw)
+                + movement.z * net.minecraft.util.Mth.cos(yaw));
+        float left = (float) (-movement.x * net.minecraft.util.Mth.cos(yaw)
+                - movement.z * net.minecraft.util.Mth.sin(yaw));
+        float horizontalLength = net.minecraft.util.Mth.sqrt(forward * forward + left * left);
+        if (horizontalLength > 1.0E-4F) {
+            forward /= horizontalLength;
+            left /= horizontalLength;
+        }
+        state.mcaForward = Math.max(0, forward);
+        state.mcaBackward = Math.max(0, -forward);
+        state.mcaStrafeLeft = Math.max(0, left);
+        state.mcaStrafeRight = Math.max(0, -left);
         ItemUseAnimation use = entity.isUsingItem() ? entity.getUseItem().getUseAnimation() : ItemUseAnimation.NONE;
         state.mcaConsumePose = use == ItemUseAnimation.EAT ? 1 : use == ItemUseAnimation.DRINK ? 2 : 0;
         state.mcaConsumeLeft = (entity.getMainArm() == HumanoidArm.LEFT)
@@ -166,6 +187,9 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
                     .withStyle(state.nameTag.getStyle());
         }
         state.isVillageDancing = entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA dancer && dancer.isVillageDancing();
+        state.mcaNoEmotes = entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA person
+                && (com.ancientkira.mca.registry.ProfessionsMCA.isRaider(person.getProfession())
+                    || person.getProfession() == com.ancientkira.mca.registry.ProfessionsMCA.OUTLAW);
         state.danceStyle = com.ancientkira.mca.entity.ai.DanceMotion.style(entity.getUUID(), entity.level().getGameTime());
         state.dancePhase = com.ancientkira.mca.entity.ai.DanceMotion.phase(entity.getUUID());
         state.isCastingSpell = entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA person && person.isCastingSpell();

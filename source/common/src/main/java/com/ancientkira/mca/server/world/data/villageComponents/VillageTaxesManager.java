@@ -101,11 +101,14 @@ public class VillageTaxesManager {
             taxes -= Config.getInstance().taxesMap.get(itemName);
 
             // stack it or create a new item
-            Optional<ItemStack> stack = village.storageBuffer.stream().filter(i -> i.is(item) && i.getCount() < i.getMaxStackSize()).findAny();
+            ItemStack tax = new ItemStack(item, 1);
+            Optional<ItemStack> stack = village.storageBuffer.stream()
+                    .filter(i -> ItemStack.isSameItemSameComponents(i, tax) && i.getCount() < i.getMaxStackSize())
+                    .findAny();
             if (stack.isPresent()) {
                 stack.get().grow(1);
             } else if (village.storageBuffer.size() < MAX_STORAGE_SIZE) {
-                village.storageBuffer.add(new ItemStack(item, 1));
+                village.storageBuffer.add(tax);
             }
         }
 
@@ -150,7 +153,7 @@ public class VillageTaxesManager {
                 changes = false;
                 ItemStack stack = inventory.getItem(i);
                 ItemStack tax = village.storageBuffer.getFirst();
-                if (stack.getItem() == tax.getItem()) {
+                if (ItemStack.isSameItemSameComponents(stack, tax)) {
                     int diff = Math.min(tax.getCount(), stack.getMaxStackSize() - stack.getCount());
                     if (diff > 0) {
                         stack.grow(diff);

@@ -211,6 +211,18 @@ public final class DynamicSkinCache {
         return FACE_CACHE.containsValue(id);
     }
 
+    /** Drop all entity skin and face textures when the client leaves its current world. */
+    public static void clear() {
+        Minecraft client = Minecraft.getInstance();
+        Set<Identifier> textures = new HashSet<>();
+        textures.addAll(CACHE.values()); textures.addAll(FACE_CACHE.values());
+        for (Identifier id : textures) {
+            client.getTextureManager().release(id);
+            client.getTextureManager().release(id.withPath(path -> "textures/" + path + ".png"));
+        }
+        CACHE.clear(); FACE_CACHE.clear(); INCOMPLETE_CACHE.clear(); INCOMPLETE_FACE_CACHE.clear();
+    }
+
     private static Identifier generateCroppedFace(VillagerVisuals visuals, SkinKey key) {
         try {
             Identifier stitchedId = getOrCreateStitchedSkin(visuals);

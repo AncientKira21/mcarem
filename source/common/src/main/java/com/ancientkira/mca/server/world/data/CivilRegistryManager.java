@@ -29,7 +29,20 @@ public class CivilRegistryManager extends SavedData {
     }
 
     public static CivilRegistryManager get(ServerLevel world, Village village) {
-        return WorldUtils.loadData(world.getServer().overworld(), CivilRegistryManager::new, CivilRegistryManager::new, "mca_civil_registry_" + village.getId());
+        String dimension = world.dimension().identifier().toString().replace(':', '_');
+        String dataId = "mca_civil_registry_" + dimension + "_" + village.getId();
+        if (world.dimension() == net.minecraft.world.level.Level.OVERWORLD) {
+            var existing = WorldUtils.loadDataIfPresent(world, CivilRegistryManager::new, dataId);
+            if (existing.isPresent()) return existing.get();
+            CivilRegistryManager migrated = WorldUtils.loadData(world, CivilRegistryManager::new, CivilRegistryManager::new, dataId);
+            // Pre-dimensioned MCA stored every village journal in the Overworld. Copy that history
+            // to the new Overworld key once and leave the legacy saved data untouched.
+            WorldUtils.loadDataIfPresent(world, CivilRegistryManager::new, "mca_civil_registry_" + village.getId())
+                    .ifPresent(migrated::absorb);
+            return migrated;
+        }
+        return WorldUtils.loadData(world, CivilRegistryManager::new, CivilRegistryManager::new,
+                dataId);
     }
 
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
