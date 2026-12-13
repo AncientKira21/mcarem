@@ -361,7 +361,7 @@ public final class PunchyMovesCompat {
     }
 
     private static Playback resolveBodyFacePlayback(VillagerRenderState state, Object lib) throws ReflectiveOperationException {
-        if (state.isKidnapped || state.isCastingSpell || state.panicAnimationProgress > 0
+        if (state.isKidnapped || state.isCastingSpell
                 || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING)) return null;
         float time = state.ageInTicks / 20.0F;
         Object clip = null;
@@ -469,78 +469,65 @@ public final class PunchyMovesCompat {
     private static void applyPunchyPlayerAnimations(VillagerEntityBaseModelMCA model, VillagerRenderState state,
                                                     Object lib) throws ReflectiveOperationException {
         if (libActionMethod == null && libLocomotionMethod == null && libClipMethod == null) return;
-        if (state.isPassenger || state.isKidnapped || state.isCastingSpell || state.panicAnimationProgress > 0
+        VillagerVisuals visuals = VillagerStateHolder.require(state).mca$getVisuals();
+        if (visuals == null || visuals.baby()) return;
+        if (state.isPassenger || state.isKidnapped || state.isCastingSpell
                 || state.hasPose(net.minecraft.world.entity.Pose.SLEEPING) || state.isVillageDancing) return;
 
         Map<String, Float> variables = buildLocomotionVariables(state);
         float speed = Math.max(0.0F, state.walkAnimationSpeed);
-        boolean moving = speed > 0.02F;
-        if (moving) {
-            String primaryState = (state.isVisuallySwimming || state.mcaInWater) ? "swimming"
-                    : state.mcaRunning ? "sprinting"
+        boolean moving = speed > 0.005F;
+        float time = state.ageInTicks / 20.0F;
+
+        // Pick one primary full-body pose so position/rotation offsets are never double-applied.
+        if (state.mcaClimbing) {
+            applyTimedClip(model, resolveActionClip(lib, "climbing", "climb"), time, 1.0F, false, false, true);
+        } else if (state.isVisuallySwimming || state.mcaInWater) {
+            applyTimedClip(model, resolveActionClip(lib, "swimming", "swim"), time, 1.0F, false, false, true);
+        } else if (state.mcaFalling) {
+            applyTimedClip(model, resolveActionClip(lib, "falling", "fall"), time, 1.0F, false, false, true);
+        } else if (state.mcaJumping) {
+            applyTimedClip(model, resolveActionClip(lib, "jump"), time, 1.0F, false, false, true);
+        } else if (moving) {
+            String primaryState = state.mcaRunning ? "sprinting"
                     : state.isCrouching ? "crouching" : "walking";
             List<?> locomotion = resolveLocomotion(lib, variables, primaryState, "walking");
-            boolean applied = false;
-            if (locomotionClipClipMethod != null && locomotionClipMultiplierMethod != null
-                    && locomotionClipAddMethod != null && locomotionClipReverseMethod != null) {
-                for (Object resolved : locomotion) {
-                    Object clip = locomotionClipClipMethod.invoke(resolved);
-                    float weight = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
-                    float time = state.ageInTicks / 20.0F;
-                    if ((Boolean) locomotionClipReverseMethod.invoke(resolved) && clip != null) {
-                        float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
-                        if (length > 0.0F) time = length - (time % length);
-                    }
-                    applyTimedClip(model, clip, time, weight, false, false, true);
-                    Object additive = locomotionClipAddMethod.invoke(resolved);
-                    if (additive != null) applyTimedClip(model, additive, state.ageInTicks / 20.0F, weight, false);
-                    applied |= clip != null;
-                }
-            }
+            boolean applied = applyBlendedLocomotion(model, locomotion, time);
             if (!applied) {
                 String direction = state.mcaStrafeLeft > state.mcaStrafeRight ? "sidestep_left"
                         : state.mcaStrafeRight > state.mcaStrafeLeft ? "sidestep_right"
                         : state.mcaRunning ? "sprint"
                         : state.isCrouching ? "crouch_walk" : "normal_forward";
                 Object moveClip = resolveActionClip(lib, direction, "normal_forward", "walk");
-                applyTimedClip(model, moveClip, state.ageInTicks / 20.0F, 1.0F, false, false, true);
-                if (state.mcaRunning) applyTimedClip(model, resolveActionClip(lib, "sprint_add"), state.ageInTicks / 20.0F, 1.0F, false);
+                applyTimedClip(model, moveClip, time, 1.0F, false, false, true);
+                if (state.mcaRunning) applyTimedClip(model, resolveActionClip(lib, "sprint_add"), time, 1.0F, false);
             }
+            if (state.isCrouching && !"crouching".equals(primaryState)) {
+                applyTimedClip(model, resolveActionClip(lib, "crouch", "sneak"), time, 0.5F, false, false, false);
+            }
+        } else if (state.isCrouching) {
+            applyTimedClip(model, resolveActionClip(lib, "crouch", "sneak"), time, 1.0F, false, false, true);
         } else {
             Object idleClip = resolveActionClip(lib, "idle");
             if (idleClip != null) {
-                applyTimedClip(model, idleClip, state.ageInTicks / 20.0F, 1.0F, false, false, true);
+                applyTimedClip(model, idleClip, time, 1.0F, false, false, true);
             } else {
-                List<?> idleLoco = resolveLocomotion(lib, variables, "idle");
-                if (!idleLoco.isEmpty() && locomotionClipClipMethod != null && locomotionClipMultiplierMethod != null) {
-                    for (Object resolved : idleLoco) {
-                        Object clip = locomotionClipClipMethod.invoke(resolved);
-                        float weight = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
-                        applyTimedClip(model, clip, state.ageInTicks / 20.0F, weight, false, false, true);
-                    }
-                }
+                applyBlendedLocomotion(model, resolveLocomotion(lib, variables, "idle"), time);
             }
         }
 
-        // Apply the matching body action while swimming, climbing, falling, or jumping.
-        if (state.mcaClimbing) applyTimedClip(model, resolveActionClip(lib, "climbing", "climb"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
-        else if (state.isVisuallySwimming || state.mcaInWater)
-            applyTimedClip(model, resolveActionClip(lib, "swimming", "swim"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
-        else if (state.mcaFalling) applyTimedClip(model, resolveActionClip(lib, "falling", "fall"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
-        else if (state.mcaJumping) applyTimedClip(model, resolveActionClip(lib, "jump"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
-        if (state.mcaHurt) applyTimedClip(model, resolveActionClip(lib, "hurt_forward", "hurt"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
-        if (state.isCrouching) applyTimedClip(model, resolveActionClip(lib, "crouch", "sneak"), state.ageInTicks / 20.0F, 1.0F, false, false, true);
+        if (state.mcaHurt) applyTimedClip(model, resolveActionClip(lib, "hurt_forward", "hurt"), time, 1.0F, false, false, false);
 
         boolean leftArmAction = state.mainArm == net.minecraft.world.entity.HumanoidArm.LEFT;
         net.minecraft.world.item.ItemStack hand = state.mcaMainHandItem;
         if (!state.isUsingItem) {
             if (!hand.isEmpty()) {
                 HandedClip hold = resolveHandedItemClip(lib, hand, leftArmAction, "hold", "idle");
-                if (hold != null) applyTimedClip(model, hold.clip(), state.ageInTicks / 20.0F, 1.0F, false, hold.mirror(), true);
+                if (hold != null) applyArmOnlyClip(model, hold.clip(), time, leftArmAction, hold.mirror());
             }
             if (!state.mcaOffHandItem.isEmpty()) {
                 HandedClip offHold = resolveHandedItemClip(lib, state.mcaOffHandItem, !leftArmAction, "hold", "idle");
-                if (offHold != null) applyTimedClip(model, offHold.clip(), state.ageInTicks / 20.0F, 1.0F, false, offHold.mirror(), true);
+                if (offHold != null) applyArmOnlyClip(model, offHold.clip(), time, !leftArmAction, offHold.mirror());
             }
         } else {
             boolean useLeftArm = (state.mainArm == net.minecraft.world.entity.HumanoidArm.LEFT)
@@ -551,7 +538,7 @@ public final class PunchyMovesCompat {
             if (use == null && libHandedActionMethod != null) {
                 use = new HandedClip(libHandedActionMethod.invoke(lib, "use", useLeftArm), false);
             }
-            if (use != null && use.clip() != null) applyTimedClip(model, use.clip(), state.ageInTicks / 20.0F, 1.0F, false, use.mirror(), true);
+            if (use != null && use.clip() != null) applyArmOnlyClip(model, use.clip(), time, useLeftArm, use.mirror());
         }
 
         if (state.mcaSwinging && state.mcaAttackProgress > 0.0F) {
@@ -573,9 +560,144 @@ public final class PunchyMovesCompat {
             if (attack != null) {
                 float attackTime = ((Number) clipLengthMethod.invoke(attack)).floatValue()
                         * Mth.clamp(state.mcaAttackProgress, 0.0F, 1.0F);
-                applyTimedClip(model, attack, attackTime, 1.0F, false, mirror, true);
+                applyArmOnlyClip(model, attack, attackTime, leftArmAction, mirror);
             }
         }
+    }
+
+    private static boolean applyBlendedLocomotion(VillagerEntityBaseModelMCA model, List<?> locomotion,
+                                                  float baseTime) throws ReflectiveOperationException {
+        if (locomotion == null || locomotion.isEmpty()
+                || locomotionClipClipMethod == null || locomotionClipMultiplierMethod == null
+                || locomotionClipAddMethod == null || locomotionClipReverseMethod == null) {
+            return false;
+        }
+        float totalWeight = 0.0F;
+        for (Object resolved : locomotion) {
+            Object clip = locomotionClipClipMethod.invoke(resolved);
+            float w = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
+            if (clip != null && w > 0.0001F) totalWeight += w;
+        }
+        if (totalWeight <= 0.0001F) return false;
+
+        // Normalize weights and blend each bone from its rest pose in a single pass.
+        List<Object> clips = new java.util.ArrayList<>(locomotion.size());
+        List<Float> times = new java.util.ArrayList<>(locomotion.size());
+        List<Float> weights = new java.util.ArrayList<>(locomotion.size());
+        List<Object> additives = new java.util.ArrayList<>();
+        List<Float> additiveWeights = new java.util.ArrayList<>();
+        for (Object resolved : locomotion) {
+            Object clip = locomotionClipClipMethod.invoke(resolved);
+            float w = ((Number) locomotionClipMultiplierMethod.invoke(resolved)).floatValue();
+            if (clip == null || w <= 0.0001F) continue;
+            float normW = w / totalWeight;
+            float t = clipTime(clip, baseTime, false);
+            if ((Boolean) locomotionClipReverseMethod.invoke(resolved)) {
+                float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
+                if (length > 0.0F) t = length - t;
+            }
+            clips.add(clip);
+            times.add(t);
+            weights.add(normW);
+            Object add = locomotionClipAddMethod.invoke(resolved);
+            if (add != null) {
+                additives.add(add);
+                additiveWeights.add(normW);
+            }
+        }
+        if (clips.isEmpty()) return false;
+
+        blendBone(clips, times, weights, "root", model.root(), false);
+        blendBone(clips, times, weights, "head", model.head, true);
+        blendBody(clips, times, weights, model.body);
+        blendBone(clips, times, weights, "right_arm", model.rightArm, false);
+        blendBone(clips, times, weights, "left_arm", model.leftArm, false);
+        blendBone(clips, times, weights, "right_leg", model.rightLeg, false);
+        blendBone(clips, times, weights, "left_leg", model.leftLeg, false);
+
+        for (int i = 0; i < additives.size(); i++) {
+            applyTimedClip(model, additives.get(i), baseTime, additiveWeights.get(i), false, false, false);
+        }
+        return true;
+    }
+
+    private static float clipTime(Object clip, float timeSec, boolean forceLoop) throws ReflectiveOperationException {
+        float length = ((Number) clipLengthMethod.invoke(clip)).floatValue();
+        if (length > 0.0F) {
+            if (forceLoop || (Boolean) clipLoopMethod.invoke(clip)) return timeSec % length;
+            return Math.min(timeSec, length);
+        }
+        return timeSec;
+    }
+
+    private static void blendBody(List<Object> clips, List<Float> times, List<Float> weights,
+                                  ModelPart body) throws ReflectiveOperationException {
+        boolean anyWaist = false;
+        for (Object clip : clips) {
+            if (((Map<?, ?>) clipBonesMethod.invoke(clip)).containsKey("waist")) {
+                anyWaist = true;
+                break;
+            }
+        }
+        if (anyWaist) {
+            blendBone(clips, times, weights, "waist", body, false);
+            for (int i = 0; i < clips.size(); i++) {
+                applyBonePose(clips.get(i), "body", body, times.get(i), weights.get(i), false, false);
+            }
+        } else {
+            blendBone(clips, times, weights, "body", body, false);
+        }
+    }
+
+    private static void blendBone(List<Object> clips, List<Float> times, List<Float> weights,
+                                  String bone, ModelPart part, boolean preserveLook) throws ReflectiveOperationException {
+        float posX = 0.0F, posY = 0.0F, posZ = 0.0F;
+        float rotX = 0.0F, rotY = 0.0F, rotZ = 0.0F;
+        float scaleX = 0.0F, scaleY = 0.0F, scaleZ = 0.0F;
+        float usedWeight = 0.0F;
+        for (int i = 0; i < clips.size(); i++) {
+            Object clip = clips.get(i);
+            if (!((Map<?, ?>) clipBonesMethod.invoke(clip)).containsKey(bone)) continue;
+            Object pose = clipSampleMethod.invoke(clip, bone, times.get(i));
+            if (pose == null) continue;
+            float w = weights.get(i);
+            usedWeight += w;
+            Vector3f pos = (Vector3f) posePositionMethod.invoke(pose);
+            Vector3f rot = (Vector3f) poseRotationMethod.invoke(pose);
+            Vector3f scale = (Vector3f) poseScaleMethod.invoke(pose);
+            if (pos != null) { posX += pos.x * w; posY += pos.y * w; posZ += pos.z * w; }
+            if (rot != null) { rotX += rot.x * w; rotY += rot.y * w; rotZ += rot.z * w; }
+            if (scale != null) { scaleX += (scale.x - 1.0F) * w; scaleY += (scale.y - 1.0F) * w; scaleZ += (scale.z - 1.0F) * w; }
+        }
+        if (usedWeight <= 0.0001F) return;
+        part.x += posX;
+        part.y += posY;
+        part.z += posZ;
+        if (preserveLook) {
+            part.xRot += rotX * Mth.DEG_TO_RAD;
+            part.yRot += rotY * Mth.DEG_TO_RAD;
+            part.zRot += rotZ * Mth.DEG_TO_RAD;
+        } else {
+            var base = part.getInitialPose();
+            float targetXRot = base.xRot() + rotX * Mth.DEG_TO_RAD;
+            float targetYRot = base.yRot() + rotY * Mth.DEG_TO_RAD;
+            float targetZRot = base.zRot() + rotZ * Mth.DEG_TO_RAD;
+            part.xRot += (targetXRot - part.xRot) * usedWeight;
+            part.yRot += (targetYRot - part.yRot) * usedWeight;
+            part.zRot += (targetZRot - part.zRot) * usedWeight;
+        }
+        part.xScale *= 1.0F + scaleX;
+        part.yScale *= 1.0F + scaleY;
+        part.zScale *= 1.0F + scaleZ;
+    }
+
+    private static void applyArmOnlyClip(VillagerEntityBaseModelMCA model, Object clip, float timeSec,
+                                         boolean leftArm, boolean mirror) throws ReflectiveOperationException {
+        if (clip == null) return;
+        float t = clipTime(clip, timeSec, false);
+        String bone = leftArm ? "left_arm" : "right_arm";
+        ModelPart armPart = leftArm ? model.leftArm : model.rightArm;
+        applyBonePose(clip, bone, armPart, t, 1.0F, mirror, true);
     }
 
     private static HandedClip resolveHanded(Object value) throws ReflectiveOperationException {

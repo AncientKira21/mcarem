@@ -117,6 +117,7 @@ public class VillagerEntityBaseModelMCA extends HumanoidModel<VillagerRenderStat
         }
         // Apply after MCA and deferred poses so Punchy animations reach the rendered model.
         com.ancientkira.mca.compat.PunchyMovesCompat.applyVillagerEmote(this, state);
+        applyPanicPose(state);
     }
 
     /** Apply after pack/deferred poses so fear cannot be replaced by an idle animation. */

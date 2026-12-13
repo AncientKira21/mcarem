@@ -6,8 +6,8 @@ target_version=""
 gradle_args=()
 
 usage() {
-    printf '%s\n' 'Usage: ./buildmca [--version 26.1.2|26.2|26.3] [Gradle options]' \
-        'Without --version, builds all three Minecraft versions for Fabric, Quilt, and NeoForge.'
+    printf '%s\n' 'Usage: ./buildmca [--version 26.1.2|26.2|26.3|26.4] [Gradle options]' \
+        'Without --version, builds all four Minecraft versions for Fabric, Quilt, and NeoForge.'
 }
 
 while (($#)); do
@@ -44,7 +44,16 @@ case "$target_version" in
             -Ploader_version=0.19.5 -Pfabric_api_version=0.162.0+26.3
             -Pneoforge_version=26.3.0.69-beta)
         ;;
+    26.4)
+        version_args=(-Pmca_single_version=true -Pminecraft_version=26.4
+            '-Pminecraft_version_range=[26.4,)' -Pneo_form_version=26.4-1
+            -Ploader_version=0.20.1 -Pfabric_api_version=0.169.3+26.4
+            -Pneoforge_version=26.4.0.4-beta)
+        ;;
     *) printf 'Unsupported Minecraft version: %s\n' "$target_version" >&2; usage >&2; exit 2 ;;
 esac
 
-exec "$build_root/gradlew" -p "$build_root" build "${version_args[@]}" "${gradle_args[@]}"
+cache_target="${target_version:-26.1.2}"
+fast_args=(--project-cache-dir "${HOME}/.cache/mcarem-gradle/${cache_target}" "-Pmca_gradle_cache_dir=${HOME}/.cache/mcarem-gradle" "-Pmca_build_root=${HOME}/.cache/mcarem-build")
+
+exec "$build_root/gradlew" -p "$build_root" build "${fast_args[@]}" "${version_args[@]}" "${gradle_args[@]}"

@@ -6,7 +6,13 @@ plugins {
 
 // Additional targets use separate intermediates while publishing alongside 26.1.2.
 def singleVersionBuild = providers.gradleProperty('mca_single_version').isPresent()
-if (singleVersionBuild) {
+def customBuildRoot = providers.gradleProperty('mca_build_root').orNull
+def customGradleCacheRoot = providers.gradleProperty('mca_gradle_cache_dir').orNull
+if (customBuildRoot != null && !customBuildRoot.isBlank()) {
+    allprojects {
+        layout.buildDirectory.set(new File(customBuildRoot, "${project.name}/${rootProject.minecraft_version}"))
+    }
+} else if (singleVersionBuild) {
     allprojects {
         layout.buildDirectory.set(file("build/targets/${rootProject.minecraft_version}"))
     }
@@ -24,6 +30,13 @@ if (!singleVersionBuild && !gradle.startParameter.projectProperties.containsKey(
                 '-Pneoforge_version=26.2.0.88', '--console=plain', '--non-interactive'
         if (providers.gradleProperty('mca_build_loader').isPresent()) {
             args '-Pmca_build_loader=' + providers.gradleProperty('mca_build_loader').get()
+        }
+        if (customBuildRoot != null && !customBuildRoot.isBlank()) {
+            args '-Pmca_build_root=' + customBuildRoot
+        }
+        if (customGradleCacheRoot != null && !customGradleCacheRoot.isBlank()) {
+            args '--project-cache-dir', new File(customGradleCacheRoot, '26.2').absolutePath
+            args '-Pmca_gradle_cache_dir=' + customGradleCacheRoot
         }
         mustRunAfter subprojects.collect { "${it.path}:build" }
     }
@@ -44,6 +57,13 @@ if (!singleVersionBuild && !gradle.startParameter.projectProperties.containsKey(
         if (providers.gradleProperty('mca_build_loader').isPresent()) {
             args '-Pmca_build_loader=' + providers.gradleProperty('mca_build_loader').get()
         }
+        if (customBuildRoot != null && !customBuildRoot.isBlank()) {
+            args '-Pmca_build_root=' + customBuildRoot
+        }
+        if (customGradleCacheRoot != null && !customGradleCacheRoot.isBlank()) {
+            args '--project-cache-dir', new File(customGradleCacheRoot, '26.3').absolutePath
+            args '-Pmca_gradle_cache_dir=' + customGradleCacheRoot
+        }
         mustRunAfter subprojects.collect { "${it.path}:build" }
     }
     tasks.named('build') {
@@ -61,6 +81,13 @@ if (!singleVersionBuild && !gradle.startParameter.projectProperties.containsKey(
         mustRunAfter buildMinecraft263
         if (providers.gradleProperty('mca_build_loader').isPresent()) {
             args '-Pmca_build_loader=' + providers.gradleProperty('mca_build_loader').get()
+        }
+        if (customBuildRoot != null && !customBuildRoot.isBlank()) {
+            args '-Pmca_build_root=' + customBuildRoot
+        }
+        if (customGradleCacheRoot != null && !customGradleCacheRoot.isBlank()) {
+            args '--project-cache-dir', new File(customGradleCacheRoot, '26.4').absolutePath
+            args '-Pmca_gradle_cache_dir=' + customGradleCacheRoot
         }
         mustRunAfter subprojects.collect { "${it.path}:build" }
     }
@@ -127,7 +154,7 @@ subprojects {
         tasks.withType(AbstractArchiveTask).configureEach {
             archiveBaseName.set("mcarem-${modLoader}-${mod_version}+${rootProject.minecraft_version}")
             archiveVersion.set('')
-            if (singleVersionBuild) {
+            if (singleVersionBuild || (customBuildRoot != null && !customBuildRoot.isBlank())) {
                 destinationDirectory.set(file('build/libs'))
             }
         }
