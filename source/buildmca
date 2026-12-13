@@ -53,7 +53,4 @@ case "$target_version" in
     *) printf 'Unsupported Minecraft version: %s\n' "$target_version" >&2; usage >&2; exit 2 ;;
 esac
 
-cache_target="${target_version:-26.1.2}"
-fast_args=(--project-cache-dir "${HOME}/.cache/mcarem-gradle/${cache_target}" "-Pmca_gradle_cache_dir=${HOME}/.cache/mcarem-gradle" "-Pmca_build_root=${HOME}/.cache/mcarem-build")
-
-exec "$build_root/gradlew" -p "$build_root" build "${fast_args[@]}" "${version_args[@]}" "${gradle_args[@]}"
+exec "$build_root/gradlew" -p "$build_root" build "${version_args[@]}" "${gradle_args[@]}"
