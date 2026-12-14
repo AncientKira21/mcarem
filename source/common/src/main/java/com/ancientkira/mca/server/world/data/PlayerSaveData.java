@@ -30,6 +30,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
@@ -98,7 +99,10 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         else marriageProposals.put(sender, expires);
         setDirty();
     }
-    private @Nullable Integer lastSeenVillageId;
+    private record VillageRef(Identifier dimension, int id) {}
+    private @Nullable VillageRef lastSeenVillage;
+    // Legacy records contain only a number and cannot establish membership.
+    private @Nullable Integer legacyLastSeenVillageId;
     private @Nullable Integer registryVillageId;
     private String registryDimension = "minecraft:overworld";
     private boolean entityDataSet;
@@ -133,8 +137,14 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
             catch (IllegalArgumentException ignored) { }
         }
         raiderTruce = nbt.getBooleanOr("raiderTruce", !contactedRaiders.isEmpty());
-        lastSeenVillageId = nbt.getInt("lastSeenVillage").orElse(null);
-        registryVillageId = nbt.getInt("registryVillage").orElse(lastSeenVillageId);
+        legacyLastSeenVillageId = nbt.getInt("lastSeenVillage").orElse(null);
+        nbt.getCompound("lastSeenVillageRef").ifPresent(ref -> {
+            Identifier dimension = ref.getString("dimension").map(Identifier::tryParse).orElse(null);
+            if (dimension != null) {
+                ref.getInt("id").ifPresent(id -> lastSeenVillage = new VillageRef(dimension, id));
+            }
+        });
+        registryVillageId = nbt.getInt("registryVillage").orElse(lastSeenVillage != null ? lastSeenVillage.id() : legacyLastSeenVillageId);
         registryDimension = nbt.getStringOr("registryDimension", "minecraft:overworld");
         entityDataSet = nbt.contains("entityDataSet") && nbt.getBoolean("entityDataSet").orElse(false);
         overrideVillageRequirements = nbt.contains("overrideVillageRequirements") && nbt.getBoolean("overrideVillageRequirements").orElse(false);
@@ -315,7 +325,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public void setLastSeenVillage(ServerPlayer self, Village oldVillage, @Nullable Village newVillage) {
-        lastSeenVillageId = newVillage != null ? newVillage.getId() : null;
+        lastSeenVillage = newVillage == null ? null : new VillageRef(self.level().dimension().identifier(), newVillage.getId());
         if (newVillage != null) {
             registryVillageId = newVillage.getId();
             registryDimension = self.level().dimension().identifier().toString();
@@ -333,7 +343,13 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public Optional<Village> getLastSeenVillage(VillageManager manager) {
-        return Optional.ofNullable(lastSeenVillageId).flatMap(manager::getOrEmpty);
+        return lastSeenVillage != null && lastSeenVillage.dimension().equals(manager.dimensionId())
+                ? manager.getOrEmpty(lastSeenVillage.id()) : Optional.empty();
+    }
+
+    public boolean lastSawVillage(ServerLevel level, int id) {
+        return lastSeenVillage != null && lastSeenVillage.id() == id
+                && lastSeenVillage.dimension().equals(level.dimension().identifier());
     }
 
     public Optional<Village> getRegistryVillage(ServerLevel currentWorld) {
@@ -357,7 +373,7 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
     }
 
     public Optional<Integer> getLastSeenVillageId() {
-        return Optional.ofNullable(lastSeenVillageId);
+        return Optional.ofNullable(lastSeenVillage).map(VillageRef::id);
     }
 
     protected void onLeave(ServerPlayer self, Village village) {
@@ -429,8 +445,14 @@ public class PlayerSaveData extends SavedData implements EntityRelationship {
         CompoundTag policies = new CompoundTag();
         medicalPolicies.forEach(id -> policies.putBoolean(id.toString(), true));
         nbt.put("medicalPolicies", policies);
-        if (lastSeenVillageId != null) {
-            nbt.putInt("lastSeenVillage", lastSeenVillageId);
+        if (legacyLastSeenVillageId != null) {
+            nbt.putInt("lastSeenVillage", legacyLastSeenVillageId);
+        }
+        if (lastSeenVillage != null) {
+            CompoundTag villageRef = new CompoundTag();
+            villageRef.putString("dimension", lastSeenVillage.dimension().toString());
+            villageRef.putInt("id", lastSeenVillage.id());
+            nbt.put("lastSeenVillageRef", villageRef);
         }
         if (registryVillageId != null) nbt.putInt("registryVillage", registryVillageId);
         nbt.putString("registryDimension", registryDimension);

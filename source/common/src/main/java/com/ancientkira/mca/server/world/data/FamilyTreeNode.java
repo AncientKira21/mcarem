@@ -391,6 +391,35 @@ public final class FamilyTreeNode {
         rootNode.setDirty();
     }
 
+    /** Update the stored pair without depending on either entity being loaded. */
+    public void endRelationshipOnDeath() {
+        UUID currentPartner = partner();
+        if (currentPartner.equals(Util.NIL_UUID)) {
+            return;
+        }
+        getRoot().getOrEmpty(currentPartner)
+                .filter(other -> id.equals(other.partner()) && other.relationshipState.base() == relationshipState.base())
+                .ifPresent(FamilyTreeNode::endOwnRelationshipOnDeath);
+        endOwnRelationshipOnDeath();
+        markDirty();
+    }
+
+    private void endOwnRelationshipOnDeath() {
+        if (relationshipState.isMarried() || relationshipState == RelationshipState.WIDOW) {
+            rememberWidowedMarriage();
+            relationshipState = RelationshipState.WIDOW;
+        } else {
+            widowedPartner = Util.NIL_UUID;
+            partner = Util.NIL_UUID;
+            relationshipState = RelationshipState.SINGLE;
+        }
+    }
+
+    public void marry(FamilyTreeNode spouse) {
+        updatePartner(spouse);
+        spouse.updatePartner(this);
+    }
+
     public void updatePartner(FamilyTreeNode spouse) {
         if (!partner.equals(Util.NIL_UUID) && !partner.equals(spouse.id)) {
             rootNode.getOrEmpty(partner).filter(previous -> previous.partner.equals(id)).ifPresent(previous -> {
@@ -658,6 +687,10 @@ public final class FamilyTreeNode {
 
     public boolean clearParents() {
         return removeFather() | removeMother();
+    }
+
+    public boolean clearParentsAndDiscardPlaceholders() {
+        return clearParents();
     }
 
     private boolean canAssignParent(FamilyTreeNode parent) {

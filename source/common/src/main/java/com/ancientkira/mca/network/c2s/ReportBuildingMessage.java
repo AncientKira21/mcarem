@@ -36,6 +36,12 @@ public record ReportBuildingMessage(Action action, String data) implements Handl
         this(action, null);
     }
 
+    public static boolean canUseBlueprint(ServerPlayer player) {
+        return player.isCreative()
+                || player.getMainHandItem().is(com.ancientkira.mca.registry.ItemsMCA.BLUEPRINT)
+                || player.getOffhandItem().is(com.ancientkira.mca.registry.ItemsMCA.BLUEPRINT);
+    }
+
     @Override
     public void handleServer(ServerPlayer player) {
         VillageManager villages = VillageManager.get((ServerLevel) player.level());

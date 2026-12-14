@@ -46,6 +46,7 @@ public final class Config extends CommonConfig {
      * Example: Guard Villagers do not, and thus cannot be converted.
      */
     public List<String> moddedVillagerWhitelist = List.of();
+    public List<String> villagerTagBlacklist = List.of();
 
     /**
      * Overwrite vanilla zombie villagers with MCA zombie villagers.

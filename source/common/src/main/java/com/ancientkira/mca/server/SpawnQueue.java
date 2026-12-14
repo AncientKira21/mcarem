@@ -1,38 +1,51 @@
 package com.ancientkira.mca.server;
 
 import com.ancientkira.mca.Config;
+import com.ancientkira.mca.ducks.ConversionCandidate;
 import com.ancientkira.mca.ducks.IVillagerEntity;
 import com.ancientkira.mca.entity.VillagerEntityMCA;
 import com.ancientkira.mca.entity.VillagerFactory;
 import com.ancientkira.mca.entity.ZombieVillagerEntityMCA;
 import com.ancientkira.mca.entity.ZombieVillagerFactory;
+import com.ancientkira.mca.entity.ai.relationship.AgeState;
 import com.ancientkira.mca.entity.ai.relationship.Gender;
+import com.ancientkira.mca.server.world.data.FamilyTree;
 import com.ancientkira.mca.server.world.data.Nationality;
+import com.ancientkira.mca.util.WorldUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.monster.zombie.ZombieVillager;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.npc.villager.VillagerProfession;
 import net.minecraft.world.entity.npc.villager.VillagerType;
 
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
-public class SpawnQueue {
+public final class SpawnQueue {
     private static final SpawnQueue INSTANCE = new SpawnQueue();
+    private enum Kind { VILLAGER, ZOMBIE_VILLAGER, ZOMBIE }
+
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.raid.Raider> raiderSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader> traderSpawnQueue = new ConcurrentLinkedQueue<>();
     private static final String NATIVE_VILLAGE_RESIDENT = "mca_native_village_resident";
     private final ConcurrentLinkedQueue<Villager> piglinSpawnQueue = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<Villager> villagerSpawnQueue = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<ZombieVillager> zombieVillagerSpawnQueue = new ConcurrentLinkedQueue<>();
-    private final ConcurrentLinkedQueue<Zombie> zombieSpawnList = new ConcurrentLinkedQueue<>();
+    // Only the owning server thread schedules/drains UUIDs. Values do not retain levels or entities.
+    // Generation workers only mark their own source mob; vanilla persists that mark with the entity.
+    private final Map<ServerLevel, EnumMap<Kind, LinkedHashSet<UUID>>> ready = new WeakHashMap<>();
 
     public static SpawnQueue getInstance() {
         return INSTANCE;
@@ -46,13 +59,81 @@ public class SpawnQueue {
     public static boolean shouldGetConverted(Entity entity) {
         if (Config.getInstance().fractionOfVanillaVillages <= 0) {
             return true;
+        }
+        int i = Nationality.get((ServerLevel) entity.level()).getRegionId(entity.blockPosition());
+        return Math.floorMod(i, 100) >= Config.getInstance().fractionOfVanillaVillages * 100.0;
+    }
+
+    public void prepare(Entity entity) {
+        if (!(entity.level() instanceof ServerLevel)) return;
+        var config = Config.getInstance();
+        if (config.villagerDimensionBlacklist.contains(entity.level().dimension().identifier().toString())) return;
+
+        if (entity.getClass() == net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader.class
+                && config.overwriteOriginalWanderingTraders) {
+            var trader = (net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader) entity;
+            if (!traderSpawnQueue.contains(trader)) traderSpawnQueue.add(trader);
+            return;
+        }
+        if (entity instanceof net.minecraft.world.entity.raid.Raider raider
+                && raiderProfession(raider) != null) {
+            if (!raiderSpawnQueue.contains(raider)) raiderSpawnQueue.add(raider);
+            return;
+        }
+
+        if (!(entity instanceof Villager || entity instanceof Zombie)) return;
+        if (entity instanceof VillagerEntityMCA || entity instanceof ZombieVillagerEntityMCA) return;
+
+        EntitySpawnReason reason = entity instanceof IVillagerEntity source ? source.mca$getSpawnReason() : EntitySpawnReason.NATURAL;
+        if (entity instanceof IVillagerEntity && !handlesSpawnReason(reason)) return;
+
+        boolean eligible;
+        if (entity instanceof Villager villager) {
+            if (entity.entityTags().contains(NATIVE_VILLAGE_RESIDENT) || piglinSpawnQueue.contains(villager)) return;
+            eligible = config.overwriteOriginalVillagers
+                    && (entity.getClass() == Villager.class
+                    || config.moddedVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()))
+                    && config.villagerTagBlacklist.stream().noneMatch(entity.entityTags()::contains);
+            if (eligible && entity.getClass() == Villager.class && OverworldPiglins.usesVillageRules(entity.level())
+                    && ((IVillagerEntity) villager).mca$isVillageSpawn()) {
+                float roll = villager.getRandom().nextFloat();
+                float piglinChance = Math.clamp(config.villagePiglinChance, 0, 1);
+                float vanillaChance = Math.clamp(config.villageVanillaVillagerChance, 0, 1);
+                if (roll < piglinChance) {
+                    piglinSpawnQueue.add(villager);
+                    return;
+                }
+                if (roll < piglinChance + vanillaChance) {
+                    villager.addTag(NATIVE_VILLAGE_RESIDENT);
+                    return;
+                }
+            }
+        } else if (entity instanceof ZombieVillager) {
+            eligible = config.overwriteOriginalZombieVillagers
+                    && (entity.getClass() == ZombieVillager.class
+                    || config.moddedZombieVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()));
         } else {
-            int i = Nationality.get((ServerLevel) entity.level()).getRegionId(entity.blockPosition());
-            return Math.floorMod(i, 100) >= Config.getInstance().fractionOfVanillaVillages * 100.0;
+            eligible = config.overwriteAllZombiesWithZombieVillagers && entity.getClass() == Zombie.class;
+        }
+
+        if (eligible) {
+            ((ConversionCandidate) entity).mca$requestConversion(reason, false);
         }
     }
 
-    public void tick() {
+    public void convert(Villager source) {
+        if (!(source.level() instanceof ServerLevel level) || source.isRemoved() || level.getEntity(source.getUUID()) != source) return;
+        ((ConversionCandidate) source).mca$requestConversion(((IVillagerEntity) source).mca$getSpawnReason(), true);
+        schedule(level, source);
+    }
+
+    public void schedule(ServerLevel level, Mob mob) {
+        Kind kind = mob instanceof Villager ? Kind.VILLAGER : mob instanceof ZombieVillager ? Kind.ZOMBIE_VILLAGER : Kind.ZOMBIE;
+        ready.computeIfAbsent(level, key -> new EnumMap<>(Kind.class))
+                .computeIfAbsent(kind, key -> new LinkedHashSet<>()).add(mob.getUUID());
+    }
+
+    public void tick(ServerLevel level) {
         com.ancientkira.mca.MCA.getServer().ifPresent(BulkRevival::tick);
         com.ancientkira.mca.MCA.getServer().ifPresent(server ->
                 com.ancientkira.mca.server.world.data.VillagerTrackerManager.get(server.overworld()).tickRescueRequests(server));
@@ -81,7 +162,7 @@ public class SpawnQueue {
             person.setDeltaMovement(pillager.getDeltaMovement());
             person.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(pillager.getMaxHealth());
             person.setHealth(pillager.getHealth());
-            copyPastaIntensifies(person, pillager);
+            copySpawnProperties(person, pillager);
             pillager.getActiveEffects().forEach(effect -> person.addEffect(new net.minecraft.world.effect.MobEffectInstance(effect)));
             for (net.minecraft.world.entity.EquipmentSlot slot : net.minecraft.world.entity.EquipmentSlot.values()) {
                 net.minecraft.world.item.ItemStack stack = pillager.getItemBySlot(slot).copy();
@@ -100,68 +181,54 @@ public class SpawnQueue {
             }
         }
 
-        // After testing with 10k chunk radius with chunky pregen it seems the checks are not needed.
-        // The queue system did not work properly and would build up overtime if villages arnt loaded near the player, and would clear on server stop resulting in empty villages anyways.
-        // The chunk loaded check apparently does not function properly in this context, this is shown by villagers spawning fine without it, but NEVER spawn with it if far away and JUST generated.
-        Villager ve = villagerSpawnQueue.poll();
-        if (ve != null) {
-            ServerLevel world = (ServerLevel) ve.level();
-            EntitySpawnReason reason = ((IVillagerEntity) ve).mca$getSpawnReason();
-            VillagerEntityMCA villager = VillagerFactory.newVillager(world)
-                    .withName(ve.hasCustomName() ? ve.getName().getString() : null)
-                    .withGender(Gender.getRandom())
-                    .withAge(ve.getAge())
-                    .withPosition(ve)
-                    .withType(ve.getVillagerData().type().value())
-                    .withProfession(ve.getVillagerData().profession().value(), ve.getVillagerData().level(), ve.getOffers())
+        var queues = ready.get(level);
+        if (queues == null) return;
+        for (var queue : queues.values()) {
+            if (queue.isEmpty()) continue;
+            // Keep the existing per-kind budget. Unloaded sources retain the mark in their own NBT.
+            if (level.getEntity(queue.removeFirst()) instanceof ConversionCandidate source) source.mca$runPendingConversion();
+        }
+        if (queues.values().stream().allMatch(LinkedHashSet::isEmpty)) ready.remove(level);
+    }
+
+    public void attempt(Mob mob, EntitySpawnReason reason, boolean explicit) {
+        if (!(mob.level() instanceof ServerLevel level) || mob.isRemoved() || level.getEntity(mob.getUUID()) != mob) return;
+        PathfinderMob replacement;
+        if (mob instanceof Villager source && !(mob instanceof VillagerEntityMCA)) {
+            if (!explicit && !shouldGetConverted(source)) return;
+            replacement = VillagerFactory.newVillager(level)
+                    .withName(source.hasCustomName() ? source.getName().getString() : null)
+                    .withGender(Gender.getRandom()).withAge(source.getAge()).withPosition(source)
+                    .withType(source.getVillagerData().type().value())
+                    .withProfession(source.getVillagerData().profession().value(), source.getVillagerData().level(), source.getOffers())
                     .build(reason);
-            villager.finalizeSpawn(world, world.getCurrentDifficultyAt(villager.blockPosition()), reason, null);
-            copyPastaIntensifies(villager, ve);
-            if (world.addFreshEntity(villager)) {
-                releaseVanillaVillagerPois(ve, world);
-                ve.discard();
-            } else {
-                villager.discard();
-                villagerSpawnQueue.add(ve);
-            }
-        }
-
-        ZombieVillager zve = zombieVillagerSpawnQueue.poll();
-        if (zve != null) {
-            ServerLevel world = (ServerLevel) zve.level();
-            EntitySpawnReason reason = ((IVillagerEntity) zve).mca$getSpawnReason();
-            ZombieVillagerEntityMCA villager = ZombieVillagerFactory.newVillager(world)
-                    .withName(zve.hasCustomName() ? zve.getName().getString() : null)
-                    .withGender(Gender.getRandom())
-                    .withPosition(zve)
-                    .withType(zve.getVillagerData().type().value())
-                    .withProfession(zve.getVillagerData().profession().value(), zve.getVillagerData().level())
+        } else if (mob instanceof ZombieVillager source && !(mob instanceof ZombieVillagerEntityMCA)) {
+            if (Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
+            replacement = ZombieVillagerFactory.newVillager(level)
+                    .withName(source.hasCustomName() ? source.getName().getString() : null)
+                    .withGender(Gender.getRandom()).withPosition(source).withType(source.getVillagerData().type().value())
+                    .withProfession(source.getVillagerData().profession().value(), source.getVillagerData().level()).build(reason);
+        } else if (mob.getClass() == Zombie.class) {
+            replacement = ZombieVillagerFactory.newVillager(level)
+                    .withName(mob.hasCustomName() ? mob.getName().getString() : null).withGender(Gender.getRandom())
+                    .withPosition(mob)
+                    .withType(BuiltInRegistries.VILLAGER_TYPE.getOrThrow(
+                            VillagerType.byBiome(level.getBiome(mob.blockPosition()))).value())
+                    .withProfession(BuiltInRegistries.VILLAGER_PROFESSION.getRandom(mob.getRandom()).map(Holder::value)
+                            .orElseGet(() -> BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE).value()))
                     .build(reason);
-            var villagerData = villager.getVillagerData();
-            villager.finalizeSpawn(world, world.getCurrentDifficultyAt(villager.blockPosition()), reason, null);
-            villager.setVillagerData(villagerData);
-            copyPastaIntensifies(villager, zve);
-            if (world.addFreshEntity(villager)) {
-                zve.discard();
-            } else {
-                villager.discard();
-                zombieVillagerSpawnQueue.add(zve);
-            }
-        }
+        } else return;
 
-        Zombie ze = zombieSpawnList.poll();
-        if (ze != null) {
-            ze.discard();
-            ZombieVillagerEntityMCA villager = ZombieVillagerFactory.newVillager(ze.level())
-                    .withName(ze.hasCustomName() ? ze.getName().getString() : null)
-                    .withGender(Gender.getRandom())
-                    .withPosition(ze)
-                    .withType(BuiltInRegistries.VILLAGER_TYPE.getOrThrow(VillagerType.byBiome(ze.level().getBiome(ze.blockPosition()))).value())
-                    .withProfession(BuiltInRegistries.VILLAGER_PROFESSION.getRandom(ze.getRandom()).map(Holder::value).orElseGet(() -> BuiltInRegistries.VILLAGER_PROFESSION.getOrThrow(VillagerProfession.NONE).value()))
-                    .spawn(EntitySpawnReason.NATURAL);
-
-            copyPastaIntensifies(villager, ze);
+        if (!WorldUtils.trySpawnEntity(level, replacement, reason)) {
+            if (replacement instanceof VillagerEntityMCA) FamilyTree.get(level).removeUnspawnedChild(replacement.getUUID());
+            return;
         }
+        copySpawnProperties(replacement, (PathfinderMob) mob);
+        if (mob instanceof Villager source) {
+            if (source.isSleeping()) source.stopSleeping();
+            releaseVanillaVillagerPois(source, level);
+        }
+        mob.discard();
     }
 
     private void spawnVillagePiglin() {
@@ -208,7 +275,7 @@ public class SpawnQueue {
         person.setXRot(trader.getXRot());
         person.setDeltaMovement(trader.getDeltaMovement());
         person.setHealth(trader.getHealth());
-        copyPastaIntensifies(person, trader);
+        copySpawnProperties(person, trader);
         trader.getActiveEffects().forEach(effect -> person.addEffect(new net.minecraft.world.effect.MobEffectInstance(effect)));
         if (world.addFreshEntity(person)) {
             person.adoptTraderLlamas(trader);
@@ -220,8 +287,12 @@ public class SpawnQueue {
         } else traderSpawnQueue.add(trader);
     }
 
-    private void copyPastaIntensifies(PathfinderMob villager, PathfinderMob entity) {
+    private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
         com.ancientkira.mca.compat.SickenedCompat.transfer(entity, villager);
+        if (villager instanceof ZombieVillagerEntityMCA zombieVillager && entity instanceof Zombie zombie && zombie.isBaby()) {
+            zombieVillager.setBaby(true);
+            zombieVillager.setAgeState(AgeState.TODDLER);
+        }
         if (entity.isPersistenceRequired()) {
             villager.setPersistenceRequired();
         }
@@ -262,59 +333,6 @@ public class SpawnQueue {
         }
     }
 
-    public boolean addVillager(Entity entity) {
-        if (entity.getClass() == net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader.class
-                && Config.getInstance().overwriteOriginalWanderingTraders && entity.level() instanceof ServerLevel
-                && !Config.getInstance().villagerDimensionBlacklist.contains(entity.level().dimension().identifier().toString())) {
-            var trader = (net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader) entity;
-            return traderSpawnQueue.contains(trader) || traderSpawnQueue.add(trader);
-        }
-        if (entity instanceof net.minecraft.world.entity.raid.Raider raider
-                && raiderProfession(raider) != null && entity.level() instanceof ServerLevel
-                && !raiderSpawnQueue.contains(raider)) {
-            return raiderSpawnQueue.add(raider);
-        }
-        if (entity instanceof IVillagerEntity villagerEntity && !handlesSpawnReason(villagerEntity.mca$getSpawnReason())) {
-            return false;
-        }
-        if (Config.getInstance().villagerDimensionBlacklist.contains(entity.level().dimension().identifier().toString())) {
-            return false;
-        }
-        if (Config.getInstance().overwriteOriginalVillagers
-            && (entity.getClass().equals(Villager.class) ||
-                Config.getInstance().moddedVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()) && entity instanceof Villager)
-            && !entity.entityTags().contains(NATIVE_VILLAGE_RESIDENT)
-            && shouldGetConverted(entity)) {
-            Villager villager = (Villager) entity;
-            if (piglinSpawnQueue.contains(villager) || villagerSpawnQueue.contains(villager)) return true;
-            if (entity.getClass() == Villager.class && OverworldPiglins.usesVillageRules(entity.level())
-                    && ((IVillagerEntity) villager).mca$isVillageSpawn()) {
-                float roll = villager.getRandom().nextFloat();
-                float piglinChance = Math.clamp(Config.getInstance().villagePiglinChance, 0, 1);
-                float vanillaChance = Math.clamp(Config.getInstance().villageVanillaVillagerChance, 0, 1);
-                if (roll < piglinChance) return piglinSpawnQueue.add(villager);
-                if (roll < piglinChance + vanillaChance) {
-                    villager.addTag(NATIVE_VILLAGE_RESIDENT);
-                    return false;
-                }
-            }
-            return villagerSpawnQueue.add(villager);
-        }
-        if (Config.getInstance().overwriteOriginalZombieVillagers
-            && (entity.getClass().equals(ZombieVillager.class) ||
-                Config.getInstance().moddedZombieVillagerWhitelist.contains(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString()) && entity instanceof ZombieVillager)
-            && Config.getInstance().fractionOfVanillaZombies < entity.getRandom().nextFloat()
-            && !zombieVillagerSpawnQueue.contains(entity)) {
-            return zombieVillagerSpawnQueue.add((ZombieVillager) entity);
-        }
-        if (Config.getInstance().overwriteAllZombiesWithZombieVillagers
-            && entity.getClass().equals(Zombie.class)
-            && !zombieSpawnList.contains(entity)) {
-            return zombieSpawnList.add((Zombie) entity);
-        }
-        return false;
-    }
-
     public static VillagerProfession raiderProfession(net.minecraft.world.entity.raid.Raider raider) {
         Config config = Config.getInstance();
         Class<?> type = raider.getClass();
@@ -331,11 +349,5 @@ public class SpawnQueue {
 
     private boolean handlesSpawnReason(EntitySpawnReason reason) {
         return Config.getInstance().allowedSpawnReasons.contains(reason.name().toLowerCase(Locale.ROOT));
-    }
-
-    public void convert(Villager villager) {
-        if (!villager.isRemoved() && !villagerSpawnQueue.contains(villager)) {
-            villagerSpawnQueue.add(villager);
-        }
     }
 }

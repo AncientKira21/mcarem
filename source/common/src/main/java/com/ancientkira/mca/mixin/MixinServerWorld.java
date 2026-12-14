@@ -21,16 +21,11 @@ abstract class MixinServerWorld extends Level implements WorldGenLevel {
         super(writableLevelData, resourceKey, registryAccess, holder, bl, bl2, l, i);
     }
 
-    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z",
-            at = @At("HEAD"),
-            cancellable = true
-    )
+    @Inject(method = "addEntity(Lnet/minecraft/world/entity/Entity;)Z", at = @At("HEAD"))
     private void onAddEntity(Entity entity, CallbackInfoReturnable<Boolean> info) {
         if (entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin piglin) {
             com.ancientkira.mca.server.OverworldPiglins.rememberOrigin(piglin);
         }
-        if (SpawnQueue.getInstance().addVillager(entity)) {
-            info.setReturnValue(false);
-        }
+        SpawnQueue.getInstance().prepare(entity);
     }
 }

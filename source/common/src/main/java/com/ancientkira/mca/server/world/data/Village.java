@@ -111,6 +111,11 @@ public class Village implements Iterable<Building> {
         v.getList("storageBuffer").ifPresent(items -> items.forEach(item ->
                 ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), item)
                         .result().filter(stack -> !stack.isEmpty()).ifPresent(storageBuffer::add)));
+        if (world != null && v.contains("pendingTaxes")) {
+            storageBuffer.addAll(ItemStack.CODEC.listOf().parse(
+                    world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
+                    v.get("pendingTaxes")).getOrThrow());
+        }
         beds = v.getInt("beds").orElse(0);
         reputation = NbtHelper.toMap(v.getCompound("reputation").orElseGet(CompoundTag::new), UUID::fromString, i ->
                 NbtHelper.toMap((CompoundTag) i, UUID::fromString, i2 -> i2.asInt().orElse(0))
@@ -796,14 +801,14 @@ public class Village implements Iterable<Building> {
     }
 
     public void broadCastMessage(ServerLevel world, String event, VillagerEntityMCA suitor, VillagerEntityMCA mate) {
-        world.players().stream().filter(p -> PlayerSaveData.get(p).getLastSeenVillageId().orElse(-2) == getId()
+        world.players().stream().filter(p -> PlayerSaveData.get(p).lastSawVillage(world, getId())
                                              || suitor.getVillagerBrain().getMemoriesForPlayer(p).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend
                                              || mate.getVillagerBrain().getMemoriesForPlayer(p).getHearts() > Config.getInstance().heartsToBeConsideredAsFriend)
                 .forEach(player -> player.sendSystemMessage(Component.translatable(event, suitor.getName(), mate.getName()), !Config.getInstance().showNotificationsAsChat));
     }
 
     public void broadCastMessage(ServerLevel world, String event, String targetName) {
-        world.players().stream().filter(p -> PlayerSaveData.get(p).getLastSeenVillageId().orElse(-2) == getId())
+        world.players().stream().filter(p -> PlayerSaveData.get(p).lastSawVillage(world, getId()))
                 .forEach(player -> player.sendSystemMessage(Component.translatable(event, targetName), !Config.getInstance().showNotificationsAsChat));
     }
 
@@ -1129,6 +1134,10 @@ public class Village implements Iterable<Building> {
         return buildings.values().stream()
                 .filter(room -> room.getStructureId() == building.getStructureId())
                 .map(Building::getFloorNumber).distinct().count() >= 3;
+    }
+
+    public boolean hasResidentHomeAssignment(BlockPos position) {
+        return residentHomes.containsValue(position.asLong());
     }
 
     public Optional<CivilRegistryManager> getCivilRegistry() {

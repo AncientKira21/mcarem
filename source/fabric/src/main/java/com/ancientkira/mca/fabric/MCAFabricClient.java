@@ -39,7 +39,17 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
 
     @Override
     public void onInitializeClient() {
-        Network.registerClientSender(ClientPlayNetworking::send);
+        Network.registerClientSender(new Network.ClientSender() {
+            @Override
+            public void sendToServer(com.ancientkira.mca.network.HandleablePayload payload) {
+                ClientPlayNetworking.send(payload);
+            }
+
+            @Override
+            public boolean canSend(net.minecraft.network.protocol.common.custom.CustomPacketPayload.Type<?> type) {
+                return ClientPlayNetworking.canSend(type);
+            }
+        });
 
         if (Config.getInstance().useSquidwardModels) {
             EntityRenderers.register(EntitiesMCA.PERSON, VillagerRenderer::new);
@@ -87,7 +97,6 @@ public final class MCAFabricClient extends ClientProxyAbstractImpl implements Cl
         ClientPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 MCAClient.onLogin()
         );
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> MCAClient.onLogout());
 
         ClientTickEvents.START_CLIENT_TICK.register(MCAClient::tickClient);
 

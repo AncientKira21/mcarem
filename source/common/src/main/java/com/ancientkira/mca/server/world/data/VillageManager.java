@@ -26,11 +26,14 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.entity.monster.illager.AbstractIllager;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.saveddata.SavedData;
 
+import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -46,6 +49,8 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     private int lastBuildingId;
     private int lastVillageId;
     private int buildingCooldown = 21;
+    private boolean legacyJournalScanStarted;
+    private CompletableFuture<PrimitiveIterator.OfInt> pendingLegacyJournals;
 
     VillageManager(ServerLevel world) {
         this.world = world;
@@ -75,7 +80,16 @@ public class VillageManager extends SavedData implements Iterable<Village> {
     }
 
     public static VillageManager get(ServerLevel world) {
-        return WorldUtils.loadData(world, (nbt, provider) -> new VillageManager(world, nbt), VillageManager::new, "mca_villages");
+        var manager = WorldUtils.loadData(world, (nbt, provider) -> new VillageManager(world, nbt), VillageManager::new, "mca_villages");
+        if (world.dimension().equals(Level.OVERWORLD) && !manager.legacyJournalScanStarted) {
+            manager.legacyJournalScanStarted = true;
+            manager.pendingLegacyJournals = CivilRegistryManager.discoverLegacy(WorldUtils.getSavedDataFolder(world.getDataStorage()));
+        }
+        return manager;
+    }
+
+    Identifier dimensionId() {
+        return world.dimension().identifier();
     }
 
     public ReaperSpawner getReaperSpawner() {
@@ -157,15 +171,25 @@ public class VillageManager extends SavedData implements Iterable<Village> {
      * Updates all the villages in the world.
      */
     public void tick() {
+        SpawnQueue.getInstance().tick(world);
+        long time = world.getGameTime();
+        if (pendingLegacyJournals != null && pendingLegacyJournals.isDone() && time % 5 == 0) {
+            // Import at most one discovered archive every five ticks; the on-disk marker handles restarting.
+            var ids = pendingLegacyJournals.join();
+            if (ids.hasNext()) CivilRegistryManager.overworldJournal(world, ids.nextInt());
+            if (!ids.hasNext()) pendingLegacyJournals = null;
+        }
+        boolean simulating = world.tickRateManager().runsNormally();
         //keep track of where player are currently
-        if (world.getOverworldClockTime() % 100 == 0) {
+        if (simulating && time % 100 == 0) {
             world.players().forEach(player ->
                     PlayerSaveData.get(player).updateLastSeenVillage(this, player)
             );
         }
 
         //send bounty hunters
-        if (world.getOverworldClockTime() % (Config.getInstance().bountyHunterInterval / 10) == 0 && world.getDifficulty() != Difficulty.PEACEFUL) {
+        int interval = Config.getInstance().bountyHunterInterval;
+        if (simulating && interval > 0 && time % Math.max(1, interval / 10) == 0 && world.getDifficulty() != Difficulty.PEACEFUL) {
             world.players().forEach(player -> {
                 if (world.getRandom().nextInt(10) == 0 && !isWithinHorizontalBoundaries(player.blockPosition()) && !player.isCreative()) {
                     villages.values().stream()
@@ -177,7 +201,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
             });
         }
 
-        long time = world.getGameTime();
         if (time % 200 == 0) {
             separateStackedWaterVillages();
             mergeConnectedVillages();
@@ -196,7 +219,6 @@ public class VillageManager extends SavedData implements Iterable<Village> {
         com.ancientkira.mca.server.AutomaticVillageConflicts.get(world).tick();
         com.ancientkira.mca.server.VillageWarfare.get(world).tick();
         reapers.tick(world);
-        SpawnQueue.getInstance().tick();
         com.ancientkira.mca.server.OnlineClothingCatalog.tick(world);
     }
 

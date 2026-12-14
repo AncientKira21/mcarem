@@ -88,35 +88,67 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return entry;
     }
 
+    @Nullable
+    private static net.minecraft.world.level.chunk.LevelChunk loadedBurialChunk(ServerLevel world, BlockPos pos) {
+        return world.getChunkSource().getChunkNow(net.minecraft.core.SectionPos.blockToSectionCoord(pos.getX()),
+                net.minecraft.core.SectionPos.blockToSectionCoord(pos.getZ()));
+    }
+
+    private static boolean burialUpdatesStayLoaded(ServerLevel world, BlockPos pos, BlockState tombstone) {
+        // A tombstone notifies the neighbors of itself and the block it faces. A comparator update
+        // can also read one block past an adjacent conductor. Keep native notifications intact.
+        int x = net.minecraft.core.SectionPos.sectionRelative(pos.getX()), z = net.minecraft.core.SectionPos.sectionRelative(pos.getZ());
+        if (x >= 2 && x <= 13 && z >= 2 && z <= 13) return true;
+        BlockPos front = pos.relative(tombstone.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING));
+        for (net.minecraft.core.Direction side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            BlockPos neighbor = pos.relative(side);
+            var adjacent = loadedBurialChunk(world, neighbor);
+            if (adjacent == null || loadedBurialChunk(world, front.relative(side)) == null) return false;
+            if (loadedBurialChunk(world, neighbor.relative(side)) == null
+                    && adjacent.getBlockState(neighbor).isRedstoneConductor(world, neighbor)) return false;
+        }
+        return true;
+    }
+
+    @Nullable
+    private static TombstoneBlock.Data emptyBurialSite(ServerLevel world, BlockPos pos, @Nullable net.minecraft.world.level.chunk.LevelChunk chunk) {
+        if (chunk == null) return null;
+        BlockState state = chunk.getBlockState(pos);
+        if (!(state.getBlock() instanceof TombstoneBlock) || !state.is(TagsMCA.Blocks.TOMBSTONES)) return null;
+        // Even LevelChunk.getBlockEntity(CHECK) may unpack saved data. Selection only inspects live graves.
+        if (!(chunk.getBlockEntities().get(pos) instanceof TombstoneBlock.Data grave) || grave.isRemoved() || grave.hasEntity()) return null;
+        return burialUpdatesStayLoaded(world, pos, state) ? grave : null;
+    }
+
+    private static boolean tryPlaceTombstone(ServerLevel world, BlockPos pos, BlockState state) {
+        var chunk = loadedBurialChunk(world, pos);
+        if (chunk == null || !chunk.getBlockState(pos).isAir() || !burialUpdatesStayLoaded(world, pos, state)
+                || !state.canSurvive(world, pos)
+                || !com.ancientkira.mca.server.Corpses.canBuryAt(world, pos)
+                || !world.getEntitiesOfClass(net.minecraft.world.entity.decoration.HangingEntity.class,
+                        new net.minecraft.world.phys.AABB(pos).inflate(0.1)).isEmpty()) {
+            return false;
+        }
+        if (world.setBlockAndUpdate(pos, state)) {
+            TombstoneBlock.Data.of(world.getBlockEntity(pos)).ifPresent(TombstoneBlock.Data::markAutomaticallyPlaced);
+            return true;
+        }
+        return false;
+    }
+
     private Optional<BlockPos> placeTombstone(ServerLevel world, BlockPos entityPos) {
         BlockState tombstoneState = getConfiguredTombstoneState();
         int range = 3;
         for (int y = -range; y <= range; y++) {
             // prefer center
             BlockPos pos = entityPos.offset(0, y, 0);
-            if (world.getBlockState(pos).isAir() && tombstoneState.canSurvive(world, pos)
-                                && com.ancientkira.mca.server.Corpses.canBuryAt(world, pos)
-                                && world.getEntitiesOfClass(net.minecraft.world.entity.decoration.HangingEntity.class,
-                                        new net.minecraft.world.phys.AABB(pos).inflate(0.1)).isEmpty()) {
-                if (world.setBlockAndUpdate(pos, tombstoneState)) {
-                    TombstoneBlock.Data.of(world.getBlockEntity(pos)).ifPresent(TombstoneBlock.Data::markAutomaticallyPlaced);
-                    return Optional.of(pos);
-                }
-            }
+            if (tryPlaceTombstone(world, pos, tombstoneState)) return Optional.of(pos);
 
             for (int x = -range; x <= range; x++) {
                 for (int z = -range; z <= range; z++) {
                     if (x != 0 || z != 0) {
                         pos = entityPos.offset(x, y, z);
-                        if (world.getBlockState(pos).isAir() && tombstoneState.canSurvive(world, pos)
-                                && com.ancientkira.mca.server.Corpses.canBuryAt(world, pos)
-                                && world.getEntitiesOfClass(net.minecraft.world.entity.decoration.HangingEntity.class,
-                                        new net.minecraft.world.phys.AABB(pos).inflate(0.1)).isEmpty()) {
-                            if (world.setBlockAndUpdate(pos, tombstoneState)) {
-                                TombstoneBlock.Data.of(world.getBlockEntity(pos)).ifPresent(TombstoneBlock.Data::markAutomaticallyPlaced);
-                                return Optional.of(pos);
-                            }
-                        }
+                        if (tryPlaceTombstone(world, pos, tombstoneState)) return Optional.of(pos);
                     }
                 }
             }
@@ -160,7 +192,7 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
 
             // look for a gravestone
             Optional<BlockPos> nearest = GraveyardManager.get(world).findNearest(entity.blockPosition(),
-                    GraveyardManager.TombstoneState.EMPTY, 10, world::hasChunkAt);
+                    GraveyardManager.TombstoneState.EMPTY, 10, pos -> emptyBurialSite(world, pos, loadedBurialChunk(world, pos)) != null);
 
             // if no one was found, try to place one
             if ((beRemembered || beLoved) && nearest.isEmpty()) {
@@ -169,7 +201,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
 
             // fill it and yeet the villager into depression
             nearest.ifPresentOrElse(pos -> {
-                if (entity.level().getBlockState(pos).is(TagsMCA.Blocks.TOMBSTONES) && entity.level().getBlockEntity(pos) instanceof TombstoneBlock.Data tombstone) {
+                var tombstone = emptyBurialSite(world, pos, loadedBurialChunk(world, pos));
+                if (tombstone != null) {
                     onTragedy(cause, pos);
                     tombstone.setEntity(entity);
                 } else {

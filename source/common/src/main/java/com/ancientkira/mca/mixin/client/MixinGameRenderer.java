@@ -36,6 +36,12 @@ public abstract class MixinGameRenderer {
     @Unique
     private McaPair<String, Identifier> mca$currentShader;
 
+    // Vanilla resets world-owned render resources on the client thread.
+    @Inject(method = "resetData", at = @At("TAIL"))
+    private void mca$resetClientSession(CallbackInfo ci) {
+        MCAClient.onLogout();
+    }
+
     @Unique
     private static @Nullable VillagerLike<?> mca$getCameraVillager(Entity entity) {
         if (entity instanceof VillagerLike<?> villager) {

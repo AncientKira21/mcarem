@@ -119,6 +119,14 @@ public class BlueprintScreen extends ExtendedScreen {
     }
 
     private void saveVillage(int setting) {
+        if (!Network.canSendToServer(SaveVillageMessage.TYPE)) {
+            if (minecraft != null && minecraft.player != null) {
+                minecraft.gui.setOverlayMessage(
+                        Component.translatableWithFallback("gui.mca.matchServerVersion",
+                                "This feature needs matching MCA versions on client and server."), true);
+            }
+            return;
+        }
         Network.sendToServer(new SaveVillageMessage(village, setting));
     }
 

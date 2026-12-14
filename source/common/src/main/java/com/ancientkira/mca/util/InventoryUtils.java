@@ -112,9 +112,23 @@ public interface InventoryUtils {
                 .max(Comparator.comparingDouble(ItemStack::getMaxDamage));
     }
 
+    static ItemStack temporary(ItemStack stack) {
+        if (!stack.isEmpty()) {
+            net.minecraft.world.item.component.CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putBoolean("mca_temporary", true));
+        }
+        return stack;
+    }
+
+    static boolean isTemporary(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        var customData = stack.get(DataComponents.CUSTOM_DATA);
+        return customData != null && customData.copyTag().getBooleanOr("mca_temporary", false);
+    }
+
     static void dropAllItems(Entity entity, Container inv) {
         for (int i = 0; i < inv.getContainerSize(); i++) {
             ItemStack stack = inv.getItem(i);
+            if (isTemporary(stack)) continue;
             if (entity.level() instanceof ServerLevel serverLevel) {
                 var dropped=entity.spawnAtLocation(serverLevel, stack, 1.0F);
                 if(dropped!=null && entity instanceof com.ancientkira.mca.entity.VillagerEntityMCA person && !person.isAlive())

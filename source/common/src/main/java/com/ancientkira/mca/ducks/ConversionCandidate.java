@@ -1,0 +1,9 @@
+package com.ancientkira.mca.ducks;
+
+import net.minecraft.world.entity.EntitySpawnReason;
+
+/** The living source, not a process-wide queue, owns work awaiting replacement. */
+public interface ConversionCandidate {
+    void mca$requestConversion(EntitySpawnReason reason, boolean explicit);
+    void mca$runPendingConversion();
+}

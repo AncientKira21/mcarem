@@ -197,6 +197,15 @@ public class FamilyTree extends SavedData {
         return true;
     }
 
+    public void removeUnspawnedChild(UUID id) {
+        FamilyTreeNode node = entries.remove(id);
+        if (node == null) return;
+        for (UUID parentId : node.streamParents().toList()) {
+            getOrEmpty(parentId).ifPresent(parent -> parent.children().remove(id));
+        }
+        setDirty();
+    }
+
     @NotNull
     public FamilyTreeNode getOrCreate(UUID id, String name, Gender gender) {
         return getOrCreate(id, name, gender, false);

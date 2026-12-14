@@ -71,10 +71,23 @@ public interface WorldUtils {
 
     @SuppressWarnings("deprecation")
     static void spawnEntity(Level world, Mob entity, EntitySpawnReason reason) {
+        trySpawnEntity(world, entity, reason);
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean trySpawnEntity(Level world, Mob entity, EntitySpawnReason reason) {
         if (world instanceof ServerLevel serverLevel) {
-            entity.finalizeSpawn(serverLevel, serverLevel.getCurrentDifficultyAt(entity.blockPosition()), reason, null);
+            // A full-status ticket does not guarantee generation has finished.
+            ChunkPos pos = ChunkPos.containing(entity.blockPosition());
+            LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(pos.x(), pos.z());
+            var difficulty = new net.minecraft.world.DifficultyInstance(
+                    serverLevel.getDifficulty(),
+                    serverLevel.getOverworldClockTime(),
+                    chunk == null ? 0L : chunk.getInhabitedTime(),
+                    chunk == null ? 0.0F : serverLevel.getMoonBrightness(entity.blockPosition()));
+            entity.finalizeSpawn(serverLevel, difficulty, reason, null);
         }
-        world.addFreshEntity(entity);
+        return world.addFreshEntity(entity);
     }
 
     //a wrapper for the unnecessary complex query provided by minecraft
@@ -186,8 +199,6 @@ public interface WorldUtils {
                     .parse(ops, tag.get("data"))
                     .resultOrPartial(error -> MCA.LOGGER.error("Failed to parse legacy saved data '{}': {}", legacyDataId, error))
                     .orElse(null);
-        } catch (ReflectiveOperationException reflectiveOperationException) {
-            MCA.LOGGER.error("Failed to resolve saved-data directory for '{}'", legacyDataId, reflectiveOperationException);
         } catch (Exception exception) {
             MCA.LOGGER.error("Error loading legacy saved data '{}'", legacyDataId, exception);
         }
@@ -195,9 +206,50 @@ public interface WorldUtils {
         return null;
     }
 
-    private static Path getSavedDataFolder(SavedDataStorage storage) throws ReflectiveOperationException {
-        var field = SavedDataStorage.class.getDeclaredField("dataFolder");
-        field.setAccessible(true);
-        return ((Path) field.get(storage)).toAbsolutePath().normalize();
+    static Path getSavedDataFolder(SavedDataStorage storage) {
+        try {
+            var field = SavedDataStorage.class.getDeclaredField("dataFolder");
+            field.setAccessible(true);
+            return ((Path) field.get(storage)).toAbsolutePath().normalize();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot resolve SavedDataStorage.dataFolder", e);
+        }
+    }
+
+    static @Nullable Path legacySavedDataFolder(Path directory) {
+        if (directory == null) return null;
+        Path parent = directory.getParent();
+        return parent == null ? null : parent.resolve("data");
+    }
+
+    static <T extends SavedData> T loadDataSafely(
+            ServerLevel world,
+            SavedDataStorage storage,
+            Path dataFolder,
+            String dataId,
+            BiFunction<CompoundTag, HolderLookup.Provider, T> loader,
+            Function<ServerLevel, T> factory,
+            java.util.function.BiConsumer<T, Path> onCorrupt
+    ) {
+        SavedDataType<T> type = createSavedDataType(world, loader, factory, dataId);
+        Path dataFile = type.id().resolveAgainst(dataFolder).normalize();
+        try {
+            T data = storage.get(type);
+            if (data != null) {
+                return data;
+            }
+            T legacy = tryLoadLegacySavedData(world, storage, type, dataId);
+            if (legacy != null) {
+                storage.set(type, legacy);
+                return legacy;
+            }
+            T created = factory.apply(world);
+            storage.set(type, created);
+            return created;
+        } catch (RuntimeException e) {
+            T fallback = factory.apply(world);
+            onCorrupt.accept(fallback, dataFile);
+            return fallback;
+        }
     }
 }

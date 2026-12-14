@@ -135,16 +135,40 @@ public class GraveyardManager extends SavedData {
 
     /** Find the closest recorded grave satisfying a predicate without loading its chunk. */
     public Optional<BlockPos> findNearest(BlockPos pos, TombstoneState state, int maxChunkRange,
-                                          java.util.function.Predicate<BlockPos> allowed) {
+                                          java.util.function.Predicate<BlockPos> eligible) {
         synchronized (tombstones) {
             BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-            BlockPos center = new BlockPos(SectionPos.blockToSectionCoord(pos.getX()), 0, SectionPos.blockToSectionCoord(pos.getZ()));
-            return BlockPos.withinManhattanStream(center, maxChunkRange, 0, maxChunkRange)
-                    .mapToLong(chunkPos -> ChunkPos.pack(chunkPos.getX(), chunkPos.getZ()))
-                    .mapToObj(chunk -> getChunk(state, chunk, ChunkBase::empty).findNearest(pos, mutable))
-                    .flatMap(Optional::stream)
-                    .filter(allowed)
-                    .min(Comparator.comparingDouble(candidate -> candidate.distSqr(pos)));
+            LongFunction<Optional<BlockPos>> nearestInChunk = key ->
+                    getChunk(state, key, ChunkBase::empty).findNearest(pos, mutable, eligible);
+
+            // Only an eligible local hit can bound the search across the chunk edge.
+            long origin = getChunkPos(pos);
+            var local = nearestInChunk.apply(origin);
+            int range = maxChunkRange;
+            if (local.isPresent()) {
+                range = Math.min(range, Mth.ceil(Math.sqrt(local.get().distSqr(pos)) / 16.0));
+            }
+            if (range == 0) return local;
+            int cx = SectionPos.blockToSectionCoord(pos.getX());
+            int cz = SectionPos.blockToSectionCoord(pos.getZ());
+            BlockPos best = null;
+            double bestDist = Double.POSITIVE_INFINITY;
+            for (int dx = -range; dx <= range; dx++) {
+                int maxDz = range - Math.abs(dx);
+                for (int dz = -maxDz; dz <= maxDz; dz++) {
+                    long chunk = ChunkPos.pack(cx + dx, cz + dz);
+                    Optional<BlockPos> candidate = chunk == origin ? local : nearestInChunk.apply(chunk);
+                    if (candidate.isPresent()) {
+                        BlockPos grave = candidate.get();
+                        double dist = grave.distSqr(pos);
+                        if (best == null || dist < bestDist) {
+                            best = grave;
+                            bestDist = dist;
+                        }
+                    }
+                }
+            }
+            return Optional.ofNullable(best);
         }
     }
 
@@ -202,7 +226,7 @@ public class GraveyardManager extends SavedData {
         public void addPos(BlockPos pos) {
         }
 
-        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable) {
+        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable, java.util.function.Predicate<BlockPos> eligible) {
             return Optional.empty();
         }
 
@@ -252,7 +276,7 @@ public class GraveyardManager extends SavedData {
         }
 
         @Override
-        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable) {
+        public Optional<BlockPos> findNearest(BlockPos pos, BlockPos.MutableBlockPos mutable, java.util.function.Predicate<BlockPos> eligible) {
             double distance = Double.MAX_VALUE;
             long nearest = -1;
             boolean found = false;
@@ -261,7 +285,7 @@ public class GraveyardManager extends SavedData {
             for (long l : tombstones) {
                 mutable.set(l);
                 double d = pos.distSqr(mutable);
-                if (d < distance) {
+                if (d < distance && eligible.test(mutable)) {
                     distance = d;
                     nearest = l;
                     found = true;

@@ -128,6 +128,8 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     public boolean isRestingInInfirmary() { return entityData.get(INFIRMARY_REST); }
     public void setRestingInInfirmary(boolean resting) { entityData.set(INFIRMARY_REST, resting); }
     private static final EntityDataAccessor<Boolean> CAPTIVE = SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> COMBAT_PLAYER_TARGET_ID =
+            SynchedEntityData.defineId(VillagerEntityMCA.class, EntityDataSerializers.INT);
     private long shieldDisabledUntil;
     private boolean mushroomFieldsPeaceful;
     @Nullable private BlockPos mushroomEscapeTarget;
@@ -296,6 +298,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         super.defineSynchedData(builder);
 
+        builder.define(COMBAT_PLAYER_TARGET_ID, 0);
         getTypeDataManager().register(builder);
         builder.define(CASTING_SPELL, false);
         builder.define(CAPTIVE, false);
@@ -590,8 +593,16 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
                && stack.getItem() != ItemsMCA.POTION_OF_MASCULINITY;
     }
 
+    private boolean isCombatTarget(Player player) {
+        if (level().isClientSide()) {
+            return getEntityData().get(COMBAT_PLAYER_TARGET_ID) == player.getId();
+        }
+        return getBrain().isMemoryValue(MemoryModuleType.ATTACK_TARGET, player);
+    }
+
     @Override
     public InteractionResult interact(Player player, InteractionHand hand, Vec3 pos) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (isKidnapped()) {
             if (!level().isClientSide()) rescueFromKidnapping();
@@ -633,6 +644,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
     @Override
     public InteractionResult mobInteract(Player player, InteractionHand hand) {
+        if (isCombatTarget(player)) return InteractionResult.PASS;
         // This allows hitbox interactions to be ignored if the player is carrying a child villager.
         if (isKidnapped()) {
             if (!level().isClientSide()) rescueFromKidnapping();
@@ -1602,11 +1614,18 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         if (level().isClientSide()) {
             // mood particles
             Mood mood = mcaBrain.getMood();
-                if (mood.getParticle() != null && this.tickCount % mood.getParticleInterval() == 0 && getRandom().nextBoolean()) {
-                    addParticlesAroundSelf(mood.getParticle());
-                }
-            } else {
-                // infection
+            if (mood.getParticle() != null && this.tickCount % mood.getParticleInterval() == 0 && getRandom().nextBoolean()) {
+                addParticlesAroundSelf(mood.getParticle());
+            }
+        } else {
+            // Brain memories are server-only, but the client must predict whether item use can proceed.
+            LivingEntity combatTarget = getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null);
+            int combatPlayerTargetId = combatTarget instanceof Player ? combatTarget.getId() : 0;
+            if (getEntityData().get(COMBAT_PLAYER_TARGET_ID) != combatPlayerTargetId) {
+                getEntityData().set(COMBAT_PLAYER_TARGET_ID, combatPlayerTargetId);
+            }
+
+            // infection
                 float infection = getInfectionProgress();
                 if (infection > 0 && this.tickCount % 20 == 0) {
                     if (infection > FEVER_THRESHOLD && getRandom().nextInt(25) == 0) {

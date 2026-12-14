@@ -44,6 +44,11 @@ public class ServerInteractionManager {
         Network.sendToPlayer(new OpenDestinyGuiRequest(player), player);
     }
 
+    public void clearPendingRelationshipRequests() {
+        proposals.clear();
+        procreateMap.clear();
+    }
+
     public void tick() {
         com.ancientkira.mca.MCA.getServer().ifPresent(server -> {
             if (server.overworld().getGameTime() % 20 == 0) Corpses.tick(server.overworld());
@@ -205,19 +210,25 @@ public class ServerInteractionManager {
         if (!hasProposalFrom(receiver, sender)) {
             failMessage(sender, Component.translatable("server.noProposal", receiver.getDisplayName()));
         } else {
-            // Notify of acceptance.
-            successMessage(receiver, Component.translatable("server.proposalAccepted", sender.getDisplayName()));
+            removeProposalFor(sender, receiver);
+            if (!Config.getInstance().allowPlayerMarriage) {
+                failMessage(sender, Component.translatable("notify.playerMarriage.disabled"));
+                return;
+            }
+            var acceptingPlayer = PlayerSaveData.get(sender);
+            var proposer = PlayerSaveData.get(receiver);
+            if (acceptingPlayer.isMarried() || proposer.isMarried()) {
+                failMessage(sender, Component.translatable("server.proposalNoLongerValid"));
+                return;
+            }
 
-            // Set both player data as married.
-            PlayerSaveData.get(sender).marry(receiver);
-            PlayerSaveData.get(receiver).marry(sender);
+            acceptingPlayer.marry(receiver);
+            proposer.marry(sender);
+            successMessage(receiver, Component.translatable("server.proposalAccepted", sender.getDisplayName()));
 
             // Send success messages.
             successMessage(sender, Component.translatable("server.married", receiver.getDisplayName()));
             successMessage(receiver, Component.translatable("server.married", sender.getDisplayName()));
-
-            // Remove the proposal.
-            removeProposalFor(sender, receiver);
         }
     }
 
@@ -254,8 +265,6 @@ public class ServerInteractionManager {
                 }
             });
             senderData.endRelationShip(RelationshipState.SINGLE);
-            partnerUUID.map(id -> PlayerSaveData.get((ServerLevel) sender.level(), id))
-                    .ifPresent(r -> r.endRelationShip(RelationshipState.SINGLE));
         });
     }
 
@@ -296,11 +305,10 @@ public class ServerInteractionManager {
                 infoMessage(spouse, Component.translatable("server.procreationRequest", sender.getScoreboardName()));
             } else {
                 procreateMap.remove(spouse.getUUID());
-                ItemStack baby = BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong());
-                if (!spouse.getInventory().add(baby)) {
-                    MutableComponent message = Component.translatable("server.procreationNoRoom");
-                    failMessage(sender, message);
-                    failMessage(spouse, message);
+                if (spouse.getInventory().getFreeSlot() < 0
+                        || !spouse.getInventory().add(BabyItem.createItem(spouse, sender, spouse.getRandom().nextLong()))) {
+                    failMessage(sender, Component.translatable("server.procreationInventoryFull", spouse.getName()));
+                    failMessage(spouse, Component.translatable("server.procreationInventoryFull", spouse.getName()));
                     return;
                 }
                 successMessage(sender, Component.translatable("server.procreationSuccessful"));

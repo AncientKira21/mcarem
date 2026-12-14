@@ -24,3 +24,4 @@ extendable method net/minecraft/world/entity/ai/navigation/GroundPathNavigation 
 extendable method net/minecraft/world/entity/ai/behavior/CrossbowAttack crossbowAttack (Lnet/minecraft/world/entity/Mob;Lnet/minecraft/world/entity/LivingEntity;)V
 accessible field net/minecraft/world/entity/ai/behavior/CrossbowAttack crossbowState Lnet/minecraft/world/entity/ai/behavior/CrossbowAttack$CrossbowState;
 accessible class net/minecraft/world/entity/ai/behavior/CrossbowAttack$CrossbowState
+accessible field net/minecraft/world/level/pathfinder/PathfindingContext mutablePos Lnet/minecraft/core/BlockPos$MutableBlockPos;
