@@ -38,29 +38,55 @@ public class SkinExporter {
             VillagerVisuals visuals = VillagerVisuals.capture(villager);
             
             try (NativeImage base = new NativeImage(64, 64, true)) {
-                Identifier skinId = getSkin(visuals);
-                int skinColor = getSkinColor(visuals);
-                composite(base, skinId, skinColor);
-                
-                Identifier faceId = getFace(visuals);
-                boolean eyesOverHair = Config.getInstance().eyesOverHair;
-                if (!eyesOverHair) {
-                    compositeFace(base, faceId, visuals);
-                }
+                if (com.ancientkira.mca.client.render.layer.AppearanceLayer.classicReady(visuals.classicSkin())) {
+                    int classicTint = visuals.sicknessProgress() > 0
+                            ? ColorPalette.applyPurpleShift(0xFFFFFFFF, visuals.sicknessProgress())
+                            : 0xFFFFFFFF;
+                    composite(base, getLibraryOrResourceIdentifier(visuals.classicSkin()), classicTint);
+                    if (visuals.eyesOverSkin()) {
+                        compositeFace(base, getFace(visuals), visuals);
+                    }
+                } else {
+                    Identifier skinId = getSkin(visuals);
+                    int skinColor = getSkinColor(visuals);
+                    composite(base, skinId, skinColor);
 
-                Identifier clothesId = getClothes(visuals);
-                composite(base, clothesId, 0xFFFFFFFF);
+                    Identifier faceId = getFace(visuals);
+                    boolean eyesOverHair = Config.getInstance().eyesOverHair;
+                    if (!eyesOverHair) {
+                        compositeFace(base, faceId, visuals);
+                    }
 
-                int hairColor = getHairColor(visuals);
-                for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
-                    String identifier = visuals.layeredHair(category);
-                    if (!MCA.isBlankString(identifier)) {
-                        composite(base, getLibraryOrResourceIdentifier(identifier), hairColor);
+                    Identifier clothesId = getClothes(visuals);
+                    composite(base, clothesId, 0xFFFFFFFF);
+
+                    int hairColor = getHairColor(visuals);
+                    for (LayeredHair.Category category : LayeredHair.Category.RENDER_ORDER) {
+                        String identifier = visuals.layeredHair(category);
+                        if (!MCA.isBlankString(identifier)) {
+                            int layerTint = (SkinCache.isUntinted(identifier)
+                                    || visuals.untintedHairTextures().lines().anyMatch(identifier::equals))
+                                    ? 0xFFFFFFFF
+                                    : hairColor;
+                            compositeMasked(base, getLibraryOrResourceIdentifier(identifier), layerTint, true);
+                            if (ImmersiveLibraryIds.contentId(identifier).isEmpty() && identifier.endsWith(".png")) {
+                                Identifier overlay = Identifier.tryParse(identifier.replace(".png", "_overlay.png"));
+                                if (overlay != null) {
+                                    compositeMasked(base, overlay, 0xFFFFFFFF, true);
+                                }
+                            }
+                        }
+                    }
+
+                    if (eyesOverHair) {
+                        compositeFace(base, faceId, visuals);
                     }
                 }
 
-                if (eyesOverHair) {
-                    compositeFace(base, faceId, visuals);
+                for (String accessory : visuals.accessories()) {
+                    if (!MCA.isBlankString(accessory)) {
+                        composite(base, getLibraryOrResourceIdentifier(accessory), 0xFFFFFFFF);
+                    }
                 }
                 
                 Path exportDir = Minecraft.getInstance().gameDirectory.toPath().resolve("mca/exported_skins");
@@ -289,6 +315,14 @@ public class SkinExporter {
     }
 
     public static void composite(NativeImage base, Identifier layerId, int tintColor) {
+        compositeMasked(base, layerId, tintColor, false);
+    }
+
+    private static boolean isLegUv(int x, int y) {
+        return (x < 16 && y >= 16 && y < 48) || (x < 32 && y >= 48);
+    }
+
+    private static void compositeMasked(NativeImage base, Identifier layerId, int tintColor, boolean skipLegs) {
         if (layerId == null) {
             return;
         }
@@ -296,14 +330,38 @@ public class SkinExporter {
         if (overlay == null) {
             return;
         }
-        
-        try {
-            int width = Math.min(base.getWidth(), overlay.getWidth());
-            int height = Math.min(base.getHeight(), overlay.getHeight());
 
-            for (int x = 0; x < width; x++) {
-                for (int y = 0; y < height; y++) {
-                    int overPixel = overlay.getPixel(x, y);
+        try {
+            int baseWidth = base.getWidth();
+            int baseHeight = base.getHeight();
+            int overWidth = overlay.getWidth();
+            int overHeight = overlay.getHeight();
+
+            if (overWidth == 64 && overHeight == 32) {
+                for (int x = 0; x < 64; x++) {
+                    for (int y = 0; y < 32; y++) {
+                        if (skipLegs && isLegUv(x, y)) continue;
+                        compositePixel(base, x, y, overlay.getPixel(x, y), tintColor);
+                    }
+                }
+                if (!skipLegs) {
+                    // Upgrade legacy 64x32 limbs to 64x64 Left Leg (16..32, 48..64) and Left Arm (32..48, 48..64).
+                    for (int x = 0; x < 16; x++) {
+                        for (int y = 0; y < 16; y++) {
+                            compositePixel(base, 16 + x, 48 + y, overlay.getPixel(x, 16 + y), tintColor);
+                            compositePixel(base, 32 + x, 48 + y, overlay.getPixel(40 + x, 16 + y), tintColor);
+                        }
+                    }
+                }
+                return;
+            }
+
+            for (int x = 0; x < baseWidth; x++) {
+                int ox = (x * overWidth) / baseWidth;
+                for (int y = 0; y < baseHeight; y++) {
+                    if (skipLegs && isLegUv(x, y)) continue;
+                    int oy = (y * overHeight) / baseHeight;
+                    int overPixel = overlay.getPixel(ox, oy);
                     compositePixel(base, x, y, overPixel, tintColor);
                 }
             }
