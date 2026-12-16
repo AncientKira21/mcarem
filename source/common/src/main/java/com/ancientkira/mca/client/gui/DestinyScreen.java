@@ -268,6 +268,7 @@ public class DestinyScreen extends VillagerEditorScreen {
                     } else if (Config.getServerConfig().allowTraitCustomizationInDestiny) {
                         setPage("traits");
                     } else {
+                        syncVillagerData();
                         setPage("destiny");
                     }
                 }));

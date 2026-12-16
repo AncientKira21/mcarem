@@ -37,7 +37,10 @@ public record DestinyMessage(String location, boolean isClosing) implements Hand
     @Override
     public void handle(Player player) {
         if (!(player instanceof ServerPlayer sp)) return;
-        if (isClosing) com.ancientkira.mca.server.FirstJoinSetup.finish(sp);
+        if (isClosing) {
+            com.ancientkira.mca.server.FirstJoinSetup.finish(sp);
+            com.ancientkira.mca.server.world.data.PlayerSaveData.get(sp).setEntityDataSet(true);
+        }
         if (Config.getInstance().allowDestinyTeleportation && !location.isEmpty() && !isNoTeleportLocation()) {
             MCA.executorService.execute(() -> {
                 if (location.charAt(0) == '#') {

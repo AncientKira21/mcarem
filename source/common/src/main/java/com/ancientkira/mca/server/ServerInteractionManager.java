@@ -60,9 +60,9 @@ public class ServerInteractionManager {
         FirstJoinSetup.finish(player);
         com.ancientkira.mca.server.world.data.Nationality.get(player.level()).rememberNameLanguage(player.clientInformation().language());
         PlayerSaveData playerData = PlayerSaveData.get(player);
-        if (playerData.markWelcome820Shown()) {
-            Network.sendToPlayer(new ShowToastRequest("gui.destiny.welcome", "gui.destiny.version"), player);
-        }
+        // if (playerData.markWelcome820Shown()) {
+        //     Network.sendToPlayer(new ShowToastRequest("gui.destiny.welcome", "gui.destiny.version"), player);
+        // }
         if (!playerData.isEntityDataSet()) {
             if (Config.getInstance().launchIntoDestiny) {
                 FirstJoinSetup.begin(player);
