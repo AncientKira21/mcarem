@@ -95,7 +95,7 @@ allprojects {
     }
 }
 
-def mod_version = "8.2.5"
+def mod_version = "8.2.5-canary-1"
 ext.mcaReleaseVersion = mod_version
 
 def getAppVersion = { ->
