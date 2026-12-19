@@ -40,7 +40,7 @@
     "fabricloader": "${fabric_loader_version_range}",
     "fabric-api": "*",
     "mixinextras": ">=0.5.5",
-    "minecraft": "${minecraft_version}",
+    "minecraft": "~${minecraft_version}",
     "java": ">=${java_version}"
   },
   "suggests": {
