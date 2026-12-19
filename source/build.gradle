@@ -124,8 +124,10 @@ subprojects {
 
     if (name in ['fabric', 'neoforge']) {
         def modLoader = name == 'fabric' ? 'fabric-quilt' : name
+        def mcLabel = rootProject.minecraft_version == '26.1.2' ? '26.1.x'
+                : (rootProject.minecraft_version == '26.4' ? '26.4.x' : rootProject.minecraft_version)
         tasks.withType(AbstractArchiveTask).configureEach {
-            archiveBaseName.set("mcarem-${modLoader}-v${mod_version}+${rootProject.minecraft_version}")
+            archiveBaseName.set("mcarem-${modLoader}-v${mod_version}+${mcLabel}")
             archiveVersion.set('')
             if (singleVersionBuild) {
                 destinationDirectory.set(file('build/libs'))
