@@ -7,7 +7,11 @@ import com.ancientkira.mca.client.gui.VillagerEditorScreen;
 import com.ancientkira.mca.client.model.VillagerEntityBaseModelMCA;
 import com.ancientkira.mca.client.model.VillagerEntityModelMCA;
 import com.ancientkira.mca.entity.Infectable;
+import com.ancientkira.mca.entity.VillagerEntityMCA;
 import com.ancientkira.mca.entity.VillagerLike;
+import com.ancientkira.mca.entity.ai.Traits;
+import com.ancientkira.mca.entity.ai.relationship.Gender;
+import com.ancientkira.mca.registry.ItemsMCA;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
@@ -25,6 +29,8 @@ import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUseAnimation;
 import org.jetbrains.annotations.Nullable;
@@ -68,6 +74,15 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
             case FEET -> Set.of("left_leg", "right_leg");
             default -> throw new IllegalStateException("No armor model parts for slot: " + slot);
         };
+    }
+
+    private static ItemStack getCarriedBabyStack(VillagerEntityMCA villager) {
+        boolean male = villager.getRelationships().getPregnancy().getGender() == Gender.MALE;
+        boolean sirben = villager.getTraits().hasTrait(Traits.SIRBEN);
+        Item item = sirben
+                ? (male ? ItemsMCA.SIRBEN_BABY_BOY : ItemsMCA.SIRBEN_BABY_GIRL)
+                : (male ? ItemsMCA.BABY_BOY : ItemsMCA.BABY_GIRL);
+        return item.getDefaultInstance();
     }
 
     @Override
@@ -160,6 +175,21 @@ public class VillagerLikeEntityMCARenderer<T extends Mob & VillagerLike<T>>
         state.mcaAttacking = entity.getTarget() != null && entity.getTarget().isAlive();
         state.mcaMainHandItem = entity.getMainHandItem().copy();
         state.mcaOffHandItem = entity.getOffhandItem().copy();
+        if (entity instanceof VillagerEntityMCA pregnantVillager
+                && pregnantVillager.getRelationships().getPregnancy().isPregnant()
+                && state.mcaOffHandItem.isEmpty()
+                && !state.mcaSleeping) {
+            ItemStack baby = getCarriedBabyStack(pregnantVillager);
+            state.mcaOffHandItem = baby;
+            HumanoidArm offArm = entity.getMainArm().getOpposite();
+            if (offArm == HumanoidArm.LEFT) {
+                state.leftArmPose = HumanoidModel.ArmPose.ITEM;
+                this.itemModelResolver.updateForLiving(state.leftHandItemState, baby, ItemDisplayContext.THIRD_PERSON_LEFT_HAND, entity);
+            } else {
+                state.rightArmPose = HumanoidModel.ArmPose.ITEM;
+                this.itemModelResolver.updateForLiving(state.rightHandItemState, baby, ItemDisplayContext.THIRD_PERSON_RIGHT_HAND, entity);
+            }
+        }
         var movement = entity.getDeltaMovement();
         float yaw = entity.getYRot() * net.minecraft.util.Mth.DEG_TO_RAD;
         float forward = (float) (-movement.x * net.minecraft.util.Mth.sin(yaw)

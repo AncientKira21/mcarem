@@ -28,6 +28,7 @@ public class FamilyTree extends SavedData {
         setDirty();
     }
     private final Set<UUID> permanentlyDeleted = new HashSet<>();
+    private boolean unreadableSavedData;
 
     FamilyTree(ServerLevel world) {
         entries = new HashMap<>();
@@ -97,12 +98,40 @@ public class FamilyTree extends SavedData {
     }
 
     public static FamilyTree get(ServerLevel world) {
-        return WorldUtils.loadData(world.getServer().overworld(), FamilyTree::new, FamilyTree::new, DATA_ID);
+        ServerLevel overworld = world.getServer().overworld();
+        var storage = overworld.getDataStorage();
+        return WorldUtils.loadDataSafely(overworld, storage, WorldUtils.getSavedDataFolder(storage), DATA_ID,
+                FamilyTree::new, FamilyTree::new, (failed, path) -> {
+                    failed.unreadableSavedData = true;
+                    failed.setDirty(false);
+                    com.ancientkira.mca.MCA.LOGGER.error("Cannot load family tree {}. The original will not be overwritten. Repair it and restart to recover.", path);
+                });
+    }
+
+    @Override
+    public void setDirty(boolean dirty) {
+        // Keep the session usable, but never save a substitute tree over an unreadable original.
+        super.setDirty(dirty && !unreadableSavedData);
+    }
+
+    public boolean hasUnreadableSavedData() {
+        return unreadableSavedData;
+    }
+
+    public void onResurrection(FamilyTreeNode parent) {
+        parent.setDeceased(false);
+        // A child born while this parent's record was pruned still has the parent's UUID.
+        UUID id = parent.id();
+        for (FamilyTreeNode child : entries.values()) {
+            if (id.equals(child.father()) || id.equals(child.mother())) {
+                parent.addChild(child.id());
+            }
+        }
     }
 
     public CompoundTag save(CompoundTag nbt, HolderLookup.Provider provider) {
         nbt.remove("permanentlyDeleted");
-        NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::save);
+        NbtHelper.fromMap(nbt, entries, UUID::toString, FamilyTreeNode::saveForStorage);
         net.minecraft.nbt.ListTag deleted = new net.minecraft.nbt.ListTag();
         permanentlyDeleted.forEach(id -> {
             CompoundTag entry = new CompoundTag();

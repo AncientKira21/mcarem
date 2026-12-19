@@ -23,6 +23,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.storage.TagValueOutput;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -43,6 +44,8 @@ public final class FamilyTreeNode {
     private final boolean isPlayer;
     private final UUID id;
     private final Set<UUID> children = new HashSet<>();
+    // Other parents carrying a child conceived with this villager, even after remarriage.
+    private Set<UUID> pendingBirths = Collections.emptySet();
     private transient final FamilyTree rootNode;
     private Gender gender;
     private String name;
@@ -92,6 +95,11 @@ public final class FamilyTreeNode {
         nbt.getList("children").ifPresent(listTag -> children.addAll(
                 NbtHelper.toList(listTag, c -> ((CompoundTag) c).read("uuid", UUIDUtil.CODEC).orElse(Util.NIL_UUID))
         ));
+        if (rootNode != null && nbt.contains("pendingBirths")) {
+            pendingBirths = new HashSet<>(NbtHelper.toList(nbt.getList("pendingBirths")
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid family pending births")),
+                    c -> c.asIntArray().filter(arr -> arr.length == 4).map(UUIDUtil::uuidFromIntArray).orElseThrow()));
+        }
         surnameDisabled = nbt.getBooleanOr("SurnameDisabled", false);
         firstName = nbt.getStringOr("FirstName", "");
         surname = nbt.getStringOr("LastName", "");
@@ -725,6 +733,30 @@ public final class FamilyTreeNode {
         parent.children().add(id);
         markDirty();
         return true;
+    }
+
+    /** The co-parent can die and be pruned while the expecting parent is in a grave. */
+    public void restoreMissingParent(UUID parent) {
+        if (!isValid(father) && isValid(mother)) father = parent;
+        else if (!isValid(mother) && isValid(father)) mother = parent;
+        else return;
+        markDirty();
+    }
+
+    public boolean hasPendingBirths() {
+        return !pendingBirths.isEmpty();
+    }
+
+    public void setPendingBirth(UUID expectingParent, boolean pending) {
+        if (pending && pendingBirths.isEmpty()) pendingBirths = new HashSet<>();
+        if (pending ? pendingBirths.add(expectingParent) : pendingBirths.remove(expectingParent)) markDirty();
+    }
+
+    // Pending births prevent pruning but are neither children nor client-visible relationships.
+    CompoundTag saveForStorage() {
+        CompoundTag nbt = save();
+        if (hasPendingBirths()) nbt.store("pendingBirths", UUIDUtil.CODEC_SET, pendingBirths);
+        return nbt;
     }
 
     public boolean removeFather() {

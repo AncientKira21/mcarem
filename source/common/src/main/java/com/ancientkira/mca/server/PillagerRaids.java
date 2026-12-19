@@ -83,6 +83,13 @@ public final class PillagerRaids {
         });
     }
 
+    private static final Map<VillagerEntityMCA, BlockPos> OUTPOST_ANCHORS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    public static void rememberOutpost(VillagerEntityMCA person, BlockPos pos) {
+        OUTPOST_ANCHORS.put(person, pos.immutable());
+    }
+
     public static void tick(VillagerEntityMCA person) {
         if (!ProfessionsMCA.isRaider(person.getProfession())) return;
         RaiderSocial.tickKidnapping(person);
@@ -129,7 +136,16 @@ public final class PillagerRaids {
         RaiderSocial.updatePursuitSpeed(person);
         RaiderCombat.tick(person);
         Integer id = RAID_IDS.get(person);
-        if (id == null) return;
+        if (id == null) {
+            BlockPos anchor = OUTPOST_ANCHORS.get(person);
+            if (anchor != null && person.tickCount % 60 == 0
+                    && !person.getBrain().hasMemoryValue(MemoryModuleType.ATTACK_TARGET)
+                    && person.blockPosition().distSqr(anchor) > 32 * 32) {
+                person.getBrain().setMemory(MemoryModuleType.WALK_TARGET,
+                        new WalkTarget(new BlockPosTracker(anchor), 0.65F, 8));
+            }
+            return;
+        }
         Raid raid = world.getRaids().get(id);
         if (raid == null || raid.isOver() || raid.isStopped()) { RAID_IDS.remove(person); return; }
         MEMBERS.computeIfAbsent(raid, ignored -> Collections.newSetFromMap(new com.google.common.collect.MapMaker().weakKeys().makeMap())).add(person);

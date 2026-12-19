@@ -51,6 +51,14 @@ public interface WorldUtils {
         return world.getEntitiesOfClass(c, new AABB(pos, pos).inflate(range));
     }
 
+    /** Returns null when the full chunk is unavailable without acquiring a ticket. */
+    @org.jetbrains.annotations.Nullable
+    static net.minecraft.world.level.block.state.BlockState getLoadedBlockState(ServerLevel level, BlockPos pos) {
+        LevelChunk chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+                SectionPos.blockToSectionCoord(pos.getZ()));
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
     @SuppressWarnings("DataFlowIssue")
     static <T extends SavedData> T loadData(ServerLevel world, BiFunction<CompoundTag, HolderLookup.Provider, T> loader, Function<ServerLevel, T> factory, String dataId) {
         SavedDataType<T> type = createSavedDataType(world, loader, factory, dataId);

@@ -46,6 +46,7 @@ public class Personality {
     public static final Personality ANXIOUS = registerBuiltIn("anxious");         // Easily stressed
     public static final Personality PEACEFUL = registerBuiltIn("peaceful");       // Avoids conflict
     public static final Personality UPBEAT = registerBuiltIn("upbeat");           // Optimistic and cheerful
+    public static final Personality GRUMPY = registerBuiltIn("grumpy");           // Irritable and hard to please
 
     private final Identifier id;
     private final Predicate<AgeState> agePredicate;

@@ -78,6 +78,11 @@ public class ChatAI {
         strategies.remove(villagerID);
     }
 
+    public static void clearServerSession() {
+        strategies.clear();
+        currentConversations.clear();
+    }
+
     public static boolean canReply(ServerPlayer player, VillagerEntityMCA villager) {
         return Config.getInstance().enableVillagerChatAI && player.isAlive() && villager.isAlive()
                 && !villager.isRemoved() && player.level() == villager.level()

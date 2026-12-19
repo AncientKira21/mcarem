@@ -11,7 +11,10 @@ import com.ancientkira.mca.util.WorldUtils;
 import com.ancientkira.mca.util.network.datasync.CDataManager;
 import com.ancientkira.mca.util.network.datasync.CDataParameter;
 import com.ancientkira.mca.util.network.datasync.CParameter;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -21,15 +24,23 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * The progenator. Preg-genator? Preg-genator.
  */
 public class Pregnancy {
-    private static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
+    static final CDataParameter<Boolean> HAS_BABY = CParameter.create("HasBaby", false);
     private static final CDataParameter<Boolean> IS_BABY_MALE = CParameter.create("IsBabyMale", false);
     private static final CDataParameter<Integer> BABY_AGE = CParameter.create("BabyAge", 0);
+    public static final String CONCEPTION_NBT_KEY = "PregnancyConception";
     private final VillagerEntityMCA mother;
+
+    static Optional<UUID> readOtherParent(CompoundTag conception) {
+        return conception.getIntArray("OtherParent")
+                .filter(array -> array.length == 4)
+                .map(UUIDUtil::uuidFromIntArray);
+    }
 
     Pregnancy(VillagerEntityMCA entity) {
         this.mother = entity;
@@ -44,6 +55,9 @@ public class Pregnancy {
     }
 
     public void setPregnant(boolean pregnant) {
+        var relations = mother.getRelationships();
+        relations.updatePendingBirth(pregnant);
+        if (!pregnant) relations.conception = null;
         mother.setTrackedValue(HAS_BABY, pregnant);
     }
 
@@ -66,19 +80,40 @@ public class Pregnancy {
 
         setBabyAge(getBabyAge() + 60);
 
-        if (getBabyAge() < Config.getInstance().babyItemGrowUpTime) {
+        if (getBabyAge() < Config.getInstance().babyItemGrowUpTime || !(mother.level() instanceof ServerLevel level)) {
+            return;
+        }
+
+        var tree = com.ancientkira.mca.server.world.data.FamilyTree.get(level);
+        if (tree.hasUnreadableSavedData()) return;
+        CompoundTag conception = mother.getRelationships().conception;
+        UUID otherParent;
+        VillagerEntityMCA child;
+        if (conception != null) {
+            otherParent = readOtherParent(conception).orElse(null);
+            if (!com.ancientkira.mca.server.world.data.FamilyTreeNode.isValid(otherParent) || otherParent.equals(mother.getUUID())) return;
+            child = newChild(getGender());
+            child.getGenetics().loadInheritance(conception);
+            child.getTraits().loadInheritance(conception);
+        } else {
+            VillagerEntityMCA legacyFather = getFather()
+                    .filter(partner -> partner.getRelationships().getPartnerUUID().filter(mother.getUUID()::equals).isPresent())
+                    .orElse(null);
+            if (legacyFather == null) return;
+            otherParent = legacyFather.getRelationships().getFamilyEntry().id();
+            child = prepareChild(getGender(), legacyFather);
+        }
+
+        child.setPos(mother.getX(), mother.getY(), mother.getZ());
+        if (!WorldUtils.trySpawnEntity(level, child, EntitySpawnReason.BREEDING)) {
+            tree.removeUnspawnedChild(child.getUUID());
             return;
         }
 
         setBabyAge(0);
-        getFather().ifPresent(father -> {
-            setPregnant(false);
-
-            VillagerEntityMCA child = createChild(getGender(), father);
-
-            child.setPos(mother.getX(), mother.getY(), mother.getZ());
-            WorldUtils.spawnEntity(mother.level(), child, EntitySpawnReason.BREEDING);
-        });
+        child.getRelationships().getFamilyEntry().clearParentsAndDiscardPlaceholders();
+        recordBirth(child, otherParent);
+        setPregnant(false);
     }
 
     public boolean tryStartGestation() {
@@ -97,8 +132,14 @@ public class Pregnancy {
                 return father.getRelationships().getPregnancy().tryStartGestation();
             }
 
-            setPregnant(true);
             mother.setTrackedValue(IS_BABY_MALE, mother.level().getRandom().nextBoolean());
+            VillagerEntityMCA expected = prepareChild(getGender(), father);
+            var inherited = new CompoundTag();
+            inherited.store("OtherParent", UUIDUtil.CODEC, father.getUUID());
+            expected.getGenetics().saveInheritance(inherited);
+            expected.getTraits().saveInheritance(inherited);
+            mother.getRelationships().conception = inherited;
+            setPregnant(true);
             return true;
         }).orElse(false);
     }
@@ -108,15 +149,32 @@ public class Pregnancy {
     }
 
     public VillagerEntityMCA createChild(Gender gender, VillagerEntityMCA partner) {
-        VillagerEntityMCA child = Objects.requireNonNull(gender.getVillagerType().create(mother.level(), EntitySpawnReason.BREEDING));
+        VillagerEntityMCA child = prepareChild(gender, partner);
+        recordBirth(child, partner.getRelationships().getFamilyEntry().id());
+        return child;
+    }
 
+    private VillagerEntityMCA prepareChild(Gender gender, VillagerEntityMCA partner) {
+        VillagerEntityMCA child = newChild(gender);
         child.getGenetics().combine(partner.getGenetics(), mother.getGenetics());
         child.getTraits().inherit(partner.getTraits());
         child.getTraits().inherit(mother.getTraits());
+        return child;
+    }
+
+    private VillagerEntityMCA newChild(Gender gender) {
+        VillagerEntityMCA child = Objects.requireNonNull(gender.getVillagerType().create(mother.level(), EntitySpawnReason.BREEDING));
         child.setAge(getNaturalChildStartingAge());
         child.setVillagerData(child.getVillagerData().withProfession(child.registryAccess(),
                 net.minecraft.world.entity.npc.villager.VillagerProfession.NONE));
-        child.getRelationships().getFamilyEntry().replaceParents(mother.getRelationships(), partner.getRelationships());
+        return child;
+    }
+
+    private void recordBirth(VillagerEntityMCA child, UUID otherParent) {
+        var partner = mother.getRelationships().getFamilyTree().getOrEmpty(otherParent);
+        var entry = child.getRelationships().getFamilyEntry();
+        entry.replaceParents(mother.getRelationships().getFamilyEntry(), partner);
+        if (partner.isEmpty()) entry.restoreMissingParent(otherParent);
         com.ancientkira.mca.entity.FamilyNames.inheritSurname(child);
 
         // advancement
@@ -126,9 +184,9 @@ public class Pregnancy {
                 .forEach(CriterionMCA.FAMILY::trigger);
 
         // civil entry
-        mother.getResidency().getRegistryVillage().flatMap(Village::getCivilRegistry).ifPresent(r -> r.addText(Component.translatable("events.baby", mother.getName(), partner.getName())));
-
-        return child;
+        mother.getResidency().getRegistryVillage().flatMap(Village::getCivilRegistry).ifPresent(r ->
+                r.addText(Component.translatable("events.baby", mother.getName(), partner.map(com.ancientkira.mca.server.world.data.FamilyTreeNode::getName)
+                        .map(Component::literal).orElseGet(() -> Component.translatable("gui.interact.label.parentUnknown")))));
     }
 
     public VillagerEntityMCA createChild(Gender gender) {

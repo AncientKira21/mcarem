@@ -696,6 +696,64 @@ public interface VillagerLike<E extends Entity & VillagerLike<E>> extends CTrack
         return false;
     }
 
+    @Nullable
+    static <T extends Mob> T convertPreservingUuid(Mob source, net.minecraft.world.entity.EntityType<T> type, net.minecraft.world.entity.ConversionParams params,
+                                                     EntitySpawnReason reason, Runnable prepareSource) {
+        if (source.isRemoved() || !(source.level() instanceof net.minecraft.server.level.ServerLevel)) {
+            return null;
+        }
+
+        T converted = type.create(source.level(), reason);
+        if (converted == null) {
+            return null;
+        }
+
+        Entity vehicle = source.getVehicle();
+        converted.copyPosition(source);
+        converted.setDeltaMovement(source.getDeltaMovement());
+        converted.fallDistance = source.fallDistance;
+        converted.hurtTime = source.hurtTime;
+        converted.yBodyRot = source.yBodyRot;
+        converted.setOnGround(source.onGround());
+        // Vanilla also moves the scoreboard entry. Keep it on the source until the join is accepted.
+        ((com.ancientkira.mca.mixin.ConversionTypeInvoker) (Object) params.type()).mca$convertCommon(source, converted,
+                new net.minecraft.world.entity.ConversionParams(params.type(), params.keepEquipment(), params.preserveCanPickUpLoot(), null));
+        var transferred = new java.util.ArrayList<net.minecraft.world.item.ItemStack>();
+        if (params.keepEquipment()) {
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                net.minecraft.world.item.ItemStack stack = source.getItemBySlot(slot);
+                if (!stack.isEmpty() && !com.ancientkira.mca.util.InventoryUtils.isTemporary(stack)) {
+                    transferred.add(stack);
+                    converted.setItemSlot(slot, stack.copy());
+                    converted.setDropChance(slot, source.getDropChances().byEquipment(slot));
+                }
+            }
+        }
+
+        converted.setUUID(source.getUUID());
+
+        if (!VillagerReplacement.admit(source, converted, () -> {
+            prepareSource.run();
+            // The replacement must start at the safe wake-up spot, but only after admission.
+            if (source.isSleeping()) {
+                source.stopSleeping();
+                converted.copyPosition(source);
+            }
+            if (source instanceof net.minecraft.world.entity.npc.villager.Villager villager) {
+                villager.releasePoi(net.minecraft.world.entity.ai.memory.MemoryModuleType.HOME);
+            }
+            transferred.forEach(stack -> stack.setCount(0));
+            source.discard();
+        })) return null;
+        if (params.team() != null) {
+            converted.level().getScoreboard().addPlayerToTeam(converted.getScoreboardName(), params.team());
+        }
+        if (vehicle != null) {
+            converted.startRiding(vehicle, true, true);
+        }
+        return converted;
+    }
+
     default PlayerModel getPlayerModel() {
         return PlayerModel.VILLAGER;
     }

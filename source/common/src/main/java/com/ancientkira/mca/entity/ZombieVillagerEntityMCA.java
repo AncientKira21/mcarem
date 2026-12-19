@@ -316,91 +316,34 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes", "RedundantSuppression"})
     @Override
     @Nullable
     public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params, ConversionParams.AfterConversion<T> afterConversion) {
-        boolean curingToVillager = !isRemoved() && type.equals(EntityType.VILLAGER);
-        EntityType<? extends Mob> convertedType = curingToVillager ? getGenetics().getGender().getVillagerType() : type;
-
-        UUID oldUuid = getUUID();
-        VillagerData savedVillagerData = getVillagerData();
-        int savedXp = getVillagerXp();
-        java.util.EnumMap<EquipmentSlot, ItemStack> savedEquipment = new java.util.EnumMap<>(EquipmentSlot.class);
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
-            if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR || slot.getType() == EquipmentSlot.Type.HAND) {
-                ItemStack stack = getItemBySlot(slot);
-                if (!stack.isEmpty()) {
-                    savedEquipment.put(slot, stack.copy());
-                    if (curingToVillager) {
-                        setItemSlot(slot, ItemStack.EMPTY);
-                    }
-                }
-            }
+        if ((Object) type != EntityType.VILLAGER || !params.type().shouldDiscardAfterConversion()) {
+            return super.convertTo(type, params, afterConversion);
         }
 
-        return (T) super.convertTo((EntityType) convertedType, params, mob -> {
-            ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
-
-            if (mob instanceof VillagerLike<?> villager) {
-                villager.copyVillagerAttributesFrom(this);
-                if (mob instanceof VillagerEntityMCA) {
-                    villager.setInfected(false);
-                    com.ancientkira.mca.compat.SickenedCompat.afterZombieCure(this, villager);
-                }
-                mob.setUUID(oldUuid);
-            }
-
-            if (mob instanceof VillagerEntityMCA villager) {
-                villager.setUUID(oldUuid);
-                villager.setInventory(inventory);
-                boolean hadArmor = false;
-                for (var entry : savedEquipment.entrySet()) {
-                    EquipmentSlot slot = entry.getKey();
-                    ItemStack stack = entry.getValue();
-                    if (stack.isEmpty()) continue;
-                    if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
-                        hadArmor = true;
+        VillagerEntityMCA villager = VillagerLike.convertPreservingUuid(this, getGenetics().getGender().getVillagerType(),
+                params, EntitySpawnReason.CONVERSION, () -> {
+                    for (EquipmentSlot slot : EquipmentSlot.values()) {
+                        if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
                     }
-                    if (InventoryUtils.getFirstSlotContainingItem(villager.getInventory(), s -> ItemStack.isSameItemSameComponents(s, stack)) < 0) {
-                        ItemStack remainder = villager.getInventory().addItem(stack.copy());
-                        if (!remainder.isEmpty() && level() instanceof ServerLevel serverLevel) {
-                            villager.spawnAtLocation(serverLevel, remainder);
-                        }
-                    }
-                    villager.setItemSlot(slot, stack.copy());
-                }
-                if (hadArmor) {
-                    villager.getVillagerBrain().setArmorWear(true);
-                }
-                villager.setAge(getAgeState().toAge());
-                villager.setVillagerData(savedVillagerData);
-                boolean hasJob = !savedVillagerData.profession().is(VillagerProfession.NONE)
-                        && !savedVillagerData.profession().is(VillagerProfession.NITWIT);
-                villager.setVillagerXp(hasJob ? Math.max(1, Math.max(savedXp, villager.getVillagerXp())) : Math.max(savedXp, villager.getVillagerXp()));
-                if (villager.level() instanceof ServerLevel serverLevel) {
-                    villager.refreshBrain(serverLevel);
-                }
-            }
+                });
+        if (villager == null) return null;
 
-            if (mob instanceof ZombieVillagerEntityMCA zombie) {
-                zombie.setInventory(inventory);
-                for (var entry : savedEquipment.entrySet()) {
-                    zombie.setItemSlot(entry.getKey(), entry.getValue().copy());
-                }
-                zombie.setVillagerData(savedVillagerData);
-                zombie.setVillagerXp(savedXp);
-                zombie.setPersistenceRequired();
-            }
-
-            com.ancientkira.mca.server.InfirmaryCare.dischargeZombie(this);
-            this.discard();
-        });
+        // Curing can drop gear and award credit, so a rejected spawn must not run this callback.
+        afterConversion.finalizeConversion((T) villager);
+        villager.copyVillagerAttributesFrom(this);
+        villager.setInfected(false);
+        com.ancientkira.mca.compat.SickenedCompat.afterZombieCure(this, villager);
+        villager.setInventory(inventory);
+        villager.setAge(getAgeState().toAge());
+        com.ancientkira.mca.server.InfirmaryCare.dischargeZombie(this);
+        return (T) villager;
     }
 
     @Override
@@ -424,12 +367,14 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     public void writeAdditionalConversionData(CompoundTag output) {
         output.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
         output.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
+        relations.writeConception(output);
     }
 
     @Override
     public void readAdditionalConversionData(CompoundTag input) {
         chatAIPrompt = input.getString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY).orElse("");
         nicknameData = input.getCompound(VillagerEntityMCA.NICKNAMES_KEY).orElseGet(CompoundTag::new).copy();
+        relations.readConception(input);
     }
 
     @Override
@@ -442,11 +387,11 @@ public class ZombieVillagerEntityMCA extends ZombieVillager implements VillagerL
     public final void addAdditionalSaveData(ValueOutput output) {
         CompoundTag nbt = new CompoundTag();
         super.addAdditionalSaveData(output);
+        if (isConverting() && ((com.ancientkira.mca.mixin.ZombieVillagerAccessor) this).mca$getVillagerConversionTime() < 0) output.putInt("ConversionTime", 0);
         getTypeDataManager().save(this, nbt);
         relations.writeToNbt(nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        nbt.putString(VillagerEntityMCA.CHAT_AI_PROMPT_KEY, chatAIPrompt);
-        nbt.put(VillagerEntityMCA.NICKNAMES_KEY, nicknameData.copy());
+        writeAdditionalConversionData(nbt);
         VillagerEntityMCA.storeMcaSaveData(output, nbt);
     }
 

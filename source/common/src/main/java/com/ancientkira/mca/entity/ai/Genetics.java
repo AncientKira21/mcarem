@@ -42,6 +42,22 @@ public class Genetics implements Iterable<Genetics.Gene> {
         this.entity = entity;
     }
 
+    public void saveInheritance(net.minecraft.nbt.CompoundTag tag) {
+        var registries = entity.asEntity().registryAccess();
+        for (GeneType type : GENOMES) {
+            type.parameter.save(tag, entity.getTrackedValue(type.parameter), registries);
+        }
+        VillagerLike.EYE_TEXTURE.save(tag, entity.getTrackedValue(VillagerLike.EYE_TEXTURE), registries);
+    }
+
+    public void loadInheritance(net.minecraft.nbt.CompoundTag tag) {
+        var registries = entity.asEntity().registryAccess();
+        for (GeneType type : GENOMES) {
+            entity.setTrackedValue(type.parameter, type.parameter.load(tag, registries));
+        }
+        entity.setTrackedValue(VillagerLike.EYE_TEXTURE, VillagerLike.EYE_TEXTURE.load(tag, registries));
+    }
+
     public static <E extends Entity> CDataManager.Builder<E> createTrackedData(CDataManager.Builder<E> builder) {
         GENOMES.forEach(g -> builder.addAll(g.getParam()));
         return builder.addAll(GENDER);

@@ -3,15 +3,17 @@ package com.ancientkira.mca;
 import com.google.common.collect.ImmutableMap;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
 import com.ancientkira.mca.entity.EquipmentSet;
 import com.ancientkira.mca.entity.ai.Traits;
 import net.minecraft.util.Mth;
 
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +21,11 @@ import java.util.UUID;
 
 public final class Config extends CommonConfig {
     private static final int VERSION = 2;
+    private static final Gson FILE_GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Config INSTANCE = loadOrCreate();
 
-    private static CommonConfig serverConfig;
+    private static volatile CommonConfig serverConfig;
+    private transient boolean preserveOriginal;
 
     @SuppressWarnings("unused")
     public String README = "https://github.com/Luke100000/minecraft-comes-alive/wiki";
@@ -933,35 +937,67 @@ public final class Config extends CommonConfig {
         return INSTANCE;
     }
 
+    boolean isUsingTemporaryDefaults() {
+        return preserveOriginal;
+    }
+
     public static File getConfigFile() {
         return new File("./config/mca.json");
     }
 
     public static Config loadOrCreate() {
-        File file = getConfigFile();
-        if (file.exists()) {
-            try (FileReader reader = new FileReader(file)) {
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-                Config config = gson.fromJson(reader, Config.class);
-                if (config == null || config.version != VERSION) {
-                    config = new Config();
-                }
-                config.save();
-                return config;
-            } catch (JsonSyntaxException e) {
-                MCA.LOGGER.error("");
-                MCA.LOGGER.error("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||");
-                MCA.LOGGER.error("Minecraft Comes Alive config (mca.json) failed to launch!");
-                MCA.LOGGER.error(e);
-                MCA.LOGGER.error("|||||||||||||||||||||||||||||||||||||||||||||||||||||||||");
-                MCA.LOGGER.error("");
-            } catch (IOException e) {
-                MCA.LOGGER.error(e);
-            }
+        return loadOrCreate(getConfigFile());
+    }
+
+    static Config loadOrCreate(File file) {
+        Path path = file.toPath();
+        if (Files.notExists(path)) {
+            Config config = new Config();
+            config.save(file);
+            return config;
         }
 
+        Config config;
+        try (var reader = Files.newBufferedReader(path)) {
+            config = FILE_GSON.fromJson(reader, Config.class);
+        } catch (IOException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not read {}.", path, e);
+            return temporaryDefaults(path);
+        }
+
+        if (config == null || config.version != VERSION) {
+            MCA.LOGGER.error("MCA could not use {}: missing or unsupported config version (expected {}).",
+                    path, VERSION);
+            return temporaryDefaults(path);
+        }
+        if (!config.hasRequiredCollections()) {
+            MCA.LOGGER.error("MCA could not use {}: a required list or map is null.", path);
+            return temporaryDefaults(path);
+        }
+        try {
+            writeConfig(file, config.serializeForSave());
+            return config;
+        } catch (IllegalArgumentException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not use invalid settings in {}.", path, e);
+            return temporaryDefaults(path);
+        }
+    }
+
+    private boolean hasRequiredCollections() {
+        return villagerDimensionBlacklist != null && allowedSpawnReasons != null && villagerTagBlacklist != null
+                && moddedVillagerWhitelist != null && moddedZombieVillagerWhitelist != null
+                && villagerInteractionItemBlacklist != null
+                && validTreeSources != null && maxTreeTicks != null && guardsTargetEntities != null
+                && structuresInRumors != null && professionConversionsMap != null
+                && playerRendererBlacklist != null && shaderLocationsMap != null
+                && inworldAIResourceNames != null
+                && destinySpawnLocations != null && destinyLocationsToTranslationMap != null;
+    }
+
+    private static Config temporaryDefaults(Path path) {
+        MCA.LOGGER.warn("Using MCA defaults for this session without overwriting {}. Repair the file and restart.", path);
         Config config = new Config();
-        config.save();
+        config.preserveOriginal = true;
         return config;
     }
 
@@ -1004,14 +1040,48 @@ public final class Config extends CommonConfig {
     }
 
     public void save() {
-        autocomplete();
+        save(getConfigFile());
+    }
 
-        try (FileWriter writer = new FileWriter(getConfigFile())) {
-            version = VERSION;
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            gson.toJson(this, writer);
+    void save(File file) {
+        if (preserveOriginal) return;
+        try {
+            writeConfig(file, serializeForSave());
+        } catch (IllegalArgumentException | JsonParseException e) {
+            MCA.LOGGER.error("MCA could not save invalid settings to {}.", file, e);
+        }
+    }
+
+    private String serializeForSave() {
+        if (enabledTraits == null) throw new JsonParseException("enabledTraits must be a map");
+        autocomplete();
+        version = VERSION;
+        return FILE_GSON.toJson(this);
+    }
+
+    private static void writeConfig(File file, String json) {
+        Path destination = file.toPath().toAbsolutePath();
+        Path pending = null;
+        try {
+            if (Files.isSymbolicLink(destination)) destination = destination.toRealPath();
+            Path folder = Files.createDirectories(destination.getParent());
+            pending = Files.createTempFile(folder, "mca-", ".tmp");
+            Files.writeString(pending, json);
+            try {
+                Files.move(pending, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(pending, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
-            MCA.LOGGER.error(e);
+            MCA.LOGGER.error("MCA could not save {}.", destination, e);
+        } finally {
+            if (pending != null) {
+                try {
+                    Files.deleteIfExists(pending);
+                } catch (IOException e) {
+                    MCA.LOGGER.warn("Could not remove temporary MCA config {}.", pending, e);
+                }
+            }
         }
     }
 }

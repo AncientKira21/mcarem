@@ -32,6 +32,7 @@ import java.util.stream.Stream;
  */
 public class Residency {
     private static final CDataParameter<Integer> VILLAGE = CParameter.create("HomeVillage", -1);
+    private static final CDataParameter<String> VILLAGE_DIMENSION = CParameter.create("HomeVillageDimension", "");
     private static final CDataParameter<Integer> RETURN_VILLAGE=CParameter.create("ReturnVillage",-1);
     private final VillagerEntityMCA entity;
 
@@ -40,7 +41,7 @@ public class Residency {
     }
 
     public static <E extends Entity> CDataManager.Builder<E> createTrackedData(CDataManager.Builder<E> builder) {
-        return builder.addAll(VILLAGE,RETURN_VILLAGE);
+        return builder.addAll(VILLAGE,VILLAGE_DIMENSION,RETURN_VILLAGE);
     }
 
     public BlockPos getWorkplace() {
@@ -120,7 +121,14 @@ public class Residency {
         // Occupied rooms may have no POI (especially basements). Retry these
         // positions so an entrance discovered later can establish their floor.
         manager.reportBuilding(entity.blockPosition());
-        return manager.getOrEmpty(entity.getTrackedValue(VILLAGE));
+        int id = entity.getTrackedValue(VILLAGE);
+        if (id < 0) return Optional.empty();
+        String savedDim = entity.getTrackedValue(VILLAGE_DIMENSION);
+        String localDim = entity.level().dimension().identifier().toString();
+        if (!savedDim.isEmpty() && !savedDim.equals(localDim)) {
+            return Optional.empty();
+        }
+        return manager.getOrEmpty(id);
     }
 
     /**
@@ -140,12 +148,28 @@ public class Residency {
                     .or(() -> manager.findNearestVillage(entity))));
 
             target.ifPresent(v -> {
-                if (current.filter(existing -> existing.getId() == v.getId()).isEmpty()) {
+                String localDim = entity.level().dimension().identifier().toString();
+                String prevDim = entity.getTrackedValue(VILLAGE_DIMENSION);
+                int prevId = entity.getTrackedValue(VILLAGE);
+                if (!prevDim.isEmpty() && !prevDim.equals(localDim) && prevId >= 0) {
+                    removeResidentFromOtherDimension(prevId, prevDim);
+                } else if (current.filter(existing -> existing.getId() == v.getId()).isEmpty()) {
                     leaveHome();
                 }
                 v.updateResident(entity);
                 entity.setTrackedValue(VILLAGE, v.getId());
+                entity.setTrackedValue(VILLAGE_DIMENSION, localDim);
             });
+        }
+    }
+
+    private void removeResidentFromOtherDimension(int villageId, String dimId) {
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        for (ServerLevel other : level.getServer().getAllLevels()) {
+            if (other.dimension().identifier().toString().equals(dimId)) {
+                VillageManager.get(other).getOrEmpty(villageId).ifPresent(v -> v.removeResident(entity));
+                return;
+            }
         }
     }
 

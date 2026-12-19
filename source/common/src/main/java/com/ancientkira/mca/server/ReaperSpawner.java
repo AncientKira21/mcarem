@@ -34,14 +34,12 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ReaperSpawner {
+    private static final int SUMMON_DURATION = 100;
     private static final Direction[] HORIZONTALS = new Direction[]{
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
 
-    private final Object lock = new Object();
-
     private final Map<Long, ActiveSummon> activeSummons = new ConcurrentHashMap<>();
-
     private final VillageManager manager;
 
     public ReaperSpawner(VillageManager manager) {
@@ -108,21 +106,24 @@ public class ReaperSpawner {
     }
 
     private void start(SummonPosition pos) {
-        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ActiveSummon::new).start(pos);
+        activeSummons.computeIfAbsent(pos.spawnPosition.asLong(), ignored -> new ActiveSummon(pos));
         manager.setDirty();
     }
 
     public void tick(ServerLevel world) {
-        boolean empty = activeSummons.isEmpty();
-        activeSummons.values().removeIf(summon -> {
+        boolean advanced = false;
+        for (var iterator = activeSummons.values().iterator(); iterator.hasNext();) {
+            ActiveSummon summon = iterator.next();
+            if (!summon.position.isReady(world)) continue;
+            advanced = true;
             try {
-                return summon.tick(world);
-            } catch (Exception e) {
+                if (summon.tick(world)) iterator.remove();
+            } catch (RuntimeException e) {
                 MCA.LOGGER.error("Exception ticking summon", e);
-                return true;
+                iterator.remove();
             }
-        });
-        if (!empty) {
+        }
+        if (advanced) {
             manager.setDirty();
         }
     }
@@ -154,11 +155,9 @@ public class ReaperSpawner {
     }
 
     public CompoundTag writeNbt() {
-        synchronized (lock) {
-            CompoundTag nbt = new CompoundTag();
-            nbt.put("summons", NbtHelper.fromList(activeSummons.values(), ActiveSummon::write));
-            return nbt;
-        }
+        CompoundTag nbt = new CompoundTag();
+        nbt.put("summons", NbtHelper.fromList(activeSummons.values(), ActiveSummon::write));
+        return nbt;
     }
 
     static class SummonPosition {
@@ -202,6 +201,12 @@ public class ReaperSpawner {
             );
         }
 
+        boolean isReady(ServerLevel world) {
+            // The saved spawn position is ten blocks above the fire in the same chunk.
+            return WorldUtils.isChunkLoaded(world, fire)
+                    && totems.stream().allMatch(totem -> WorldUtils.isChunkLoaded(world, totem));
+        }
+
         public boolean isCancelled(Level world) {
             return !check(fire, world);
         }
@@ -221,22 +226,16 @@ public class ReaperSpawner {
 
     static class ActiveSummon {
         private int ticks;
-        private SummonPosition position;
+        private final SummonPosition position;
 
-        ActiveSummon(long l) {
-            // nop
+        ActiveSummon(SummonPosition position) {
+            this.position = position;
+            ticks = SUMMON_DURATION;
         }
 
         ActiveSummon(CompoundTag nbt) {
             ticks = nbt.getInt("ticks").orElse(0);
             position = new SummonPosition(nbt.getCompound("position").orElseGet(CompoundTag::new));
-        }
-
-        public void start(SummonPosition pos) {
-            if (ticks <= 0) {
-                position = pos;
-                ticks = 100;
-            }
         }
 
         /**
@@ -253,8 +252,6 @@ public class ReaperSpawner {
                         world.setBlockAndUpdate(totem, Blocks.FIRE.defaultBlockState());
                     }
                 });
-                position = null;
-                ticks = 0;
                 return true;
             }
 

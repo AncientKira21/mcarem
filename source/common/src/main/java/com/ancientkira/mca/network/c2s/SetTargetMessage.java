@@ -4,6 +4,7 @@ import com.ancientkira.mca.MCA;
 import com.ancientkira.mca.network.HandleablePayload;
 import com.ancientkira.mca.registry.DataComponentsMCA;
 import com.ancientkira.mca.registry.ItemsMCA;
+import com.ancientkira.mca.server.world.data.VillagerTrackerManager;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -31,6 +32,12 @@ public record SetTargetMessage(String targetName, UUID targetUUID) implements Ha
             if (stack.is(ItemsMCA.VILLAGER_TRACKER)) {
                 stack.set(DataComponentsMCA.TRACKER_NAME, targetName);
                 stack.set(DataComponentsMCA.TRACKER_UUID, targetUUID);
+                var position = VillagerTrackerManager.get(player.level()).get(targetUUID);
+                if (position == null) {
+                    stack.remove(DataComponentsMCA.TRACKER_POS);
+                } else {
+                    stack.set(DataComponentsMCA.TRACKER_POS, position);
+                }
             }
         });
     }

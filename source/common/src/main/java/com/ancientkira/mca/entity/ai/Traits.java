@@ -79,6 +79,14 @@ public class Traits {
         return builder.addAll(TRAITS);
     }
 
+    public void saveInheritance(CompoundTag tag) {
+        TRAITS.save(tag, entity.getTrackedValue(TRAITS), entity.asEntity().registryAccess());
+    }
+
+    public void loadInheritance(CompoundTag tag) {
+        entity.setTrackedValue(TRAITS, TRAITS.load(tag, entity.asEntity().registryAccess()));
+    }
+
     public Set<Trait> getTraits() {
         Set<Trait> traits = new LinkedHashSet<>();
         for (String id : entity.getTrackedValue(TRAITS).keySet()) {

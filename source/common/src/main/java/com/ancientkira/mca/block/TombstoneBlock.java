@@ -435,7 +435,7 @@ public class TombstoneBlock extends BaseEntityBlock implements SimpleWaterlogged
 
                         if (entity != null && (alreadySpawned || level.addFreshEntity(entity))) {
                             if (entity instanceof CompassionateEntity<?> compassionateEntity) {
-                                compassionateEntity.getRelationships().getFamilyEntry().setDeceased(false);
+                                compassionateEntity.getRelationships().onResurrection();
                             }
                             com.ancientkira.mca.server.RevivalCelebration.complete(entity, rescuer);
                             cleanupAfterRevival();

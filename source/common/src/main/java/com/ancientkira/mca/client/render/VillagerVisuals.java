@@ -67,11 +67,11 @@ public record VillagerVisuals(
     private static final int MIN_BLINK_DURATION = 1;
     private static final int BLINK_DURATION_VARIANCE = 4;
     private static final int NATURAL_DYE = 0xFFFFFFFF;
-    private static final int ALBINISM_EYE_COLOR = 0xFFE8A0A0;
-    private static final int BLUE_EYE_COLOR = 0xFF557FA6;
-    private static final int GREEN_EYE_COLOR = 0xFF5B8756;
-    private static final int HAZEL_EYE_COLOR = 0xFF8A6A35;
-    private static final int BROWN_EYE_COLOR = 0xFF4A2B18;
+    private static final int ALBINISM_EYE_COLOR = 0xFFFFB8B8;
+    private static final int BLUE_EYE_COLOR = 0xFF66A6E8;
+    private static final int GREEN_EYE_COLOR = 0xFF66C46A;
+    private static final int HAZEL_EYE_COLOR = 0xFFFFD84D;
+    private static final int BROWN_EYE_COLOR = 0xFF7A4829;
 
     public static VillagerVisuals require(Object state) {
         VillagerVisuals visuals = VillagerStateHolder.require(state).mca$getVisuals();

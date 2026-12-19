@@ -49,6 +49,7 @@ public final class MCA {
     public static void setServer(MinecraftServer server) {
         if (server == null && MCA.server != null) {
             com.ancientkira.mca.server.ServerInteractionManager.getInstance().clearPendingRelationshipRequests();
+            com.ancientkira.mca.entity.ai.chatAI.ChatAI.clearServerSession();
         }
         if (server != null && MCA.server != server) com.ancientkira.mca.server.BedCompatibility.registerHomeStates();
         MCA.server = server;

@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 public final class SpawnQueue {
     private static final SpawnQueue INSTANCE = new SpawnQueue();
-    private enum Kind { VILLAGER, ZOMBIE_VILLAGER, ZOMBIE }
+    private enum Kind { VILLAGER, ZOMBIE_VILLAGER, ZOMBIE, RAIDER }
 
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.raid.Raider> raiderSpawnQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<net.minecraft.world.entity.npc.wanderingtrader.WanderingTrader> traderSpawnQueue = new ConcurrentLinkedQueue<>();
@@ -77,7 +77,8 @@ public final class SpawnQueue {
         }
         if (entity instanceof net.minecraft.world.entity.raid.Raider raider
                 && raiderProfession(raider) != null) {
-            if (!raiderSpawnQueue.contains(raider)) raiderSpawnQueue.add(raider);
+            EntitySpawnReason raiderReason = entity instanceof IVillagerEntity source ? source.mca$getSpawnReason() : EntitySpawnReason.NATURAL;
+            ((ConversionCandidate) raider).mca$requestConversion(raiderReason, false);
             return;
         }
 
@@ -122,15 +123,33 @@ public final class SpawnQueue {
     }
 
     public void convert(Villager source) {
-        if (!(source.level() instanceof ServerLevel level) || source.isRemoved() || level.getEntity(source.getUUID()) != source) return;
+        if (!(source.level() instanceof ServerLevel) || !source.isAlive() || source.level().getEntity(source.getUUID()) != source) return;
         ((ConversionCandidate) source).mca$requestConversion(((IVillagerEntity) source).mca$getSpawnReason(), true);
-        schedule(level, source);
+        schedule(source);
+    }
+
+    private static Kind kind(Mob mob) {
+        return mob instanceof Villager ? Kind.VILLAGER
+                : mob instanceof ZombieVillager ? Kind.ZOMBIE_VILLAGER
+                : mob instanceof net.minecraft.world.entity.raid.Raider ? Kind.RAIDER
+                : Kind.ZOMBIE;
     }
 
     public void schedule(ServerLevel level, Mob mob) {
-        Kind kind = mob instanceof Villager ? Kind.VILLAGER : mob instanceof ZombieVillager ? Kind.ZOMBIE_VILLAGER : Kind.ZOMBIE;
+        schedule(mob);
+    }
+
+    public void schedule(Mob mob) {
+        if (!(mob.level() instanceof ServerLevel level)) return;
         ready.computeIfAbsent(level, key -> new EnumMap<>(Kind.class))
-                .computeIfAbsent(kind, key -> new LinkedHashSet<>()).add(mob.getUUID());
+                .computeIfAbsent(kind(mob), key -> new LinkedHashSet<>()).add(mob.getUUID());
+    }
+
+    public void unschedule(Mob mob) {
+        var queues = ready.get(mob.level());
+        if (queues == null) return;
+        var queue = queues.get(kind(mob));
+        if (queue != null) queue.remove(mob.getUUID());
     }
 
     public void tick(ServerLevel level) {
@@ -192,7 +211,52 @@ public final class SpawnQueue {
     }
 
     public void attempt(Mob mob, EntitySpawnReason reason, boolean explicit) {
-        if (!(mob.level() instanceof ServerLevel level) || mob.isRemoved() || level.getEntity(mob.getUUID()) != mob) return;
+        if (!(mob.level() instanceof ServerLevel level) || !mob.isAlive() || level.getEntity(mob.getUUID()) != mob) return;
+        if (mob instanceof net.minecraft.world.entity.raid.Raider pillager && raiderProfession(pillager) != null) {
+            // Prevent infinite outpost stacking once vanilla pillagers are converted into MCA raiders.
+            if (pillager.getCurrentRaid() == null && reason != EntitySpawnReason.SPAWN_ITEM_USE && reason != EntitySpawnReason.COMMAND) {
+                int nearbyRaiders = level.getEntitiesOfClass(VillagerEntityMCA.class, pillager.getBoundingBox().inflate(48),
+                        p -> com.ancientkira.mca.registry.ProfessionsMCA.isRaider(p.getProfession())).size();
+                if (nearbyRaiders >= 6) {
+                    pillager.discard();
+                    return;
+                }
+            }
+            VillagerEntityMCA person = VillagerFactory.newVillager(level)
+                    .withUUID(pillager.getUUID())
+                    .withName(pillager.hasCustomName() ? pillager.getName().getString() : null)
+                    .withAge(0).withPosition(pillager)
+                    .withProfession(raiderProfession(pillager))
+                    .build(EntitySpawnReason.CONVERSION);
+            person.setUUID(pillager.getUUID());
+            person.initialize(EntitySpawnReason.EVENT);
+            person.finalizeSpawn(level, level.getCurrentDifficultyAt(person.blockPosition()), EntitySpawnReason.CONVERSION, null);
+            person.setProfession(raiderProfession(pillager));
+            person.setYRot(pillager.getYRot());
+            person.setXRot(pillager.getXRot());
+            person.setDeltaMovement(pillager.getDeltaMovement());
+            person.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(pillager.getMaxHealth());
+            person.setHealth(pillager.getHealth());
+            copySpawnProperties(person, pillager);
+            pillager.getActiveEffects().forEach(effect -> person.addEffect(new net.minecraft.world.effect.MobEffectInstance(effect)));
+            for (net.minecraft.world.entity.EquipmentSlot slot : net.minecraft.world.entity.EquipmentSlot.values()) {
+                net.minecraft.world.item.ItemStack stack = pillager.getItemBySlot(slot).copy();
+                person.setItemSlot(slot, stack);
+                if (!stack.isEmpty()) person.getInventory().addItem(stack.copy());
+            }
+            if (level.addFreshEntity(person)) {
+                PillagerRaids.transfer(pillager, person);
+                if (pillager.getCurrentRaid() == null) {
+                    PillagerRaids.rememberOutpost(person, pillager.blockPosition());
+                }
+                Entity vehicle = pillager.getVehicle();
+                pillager.stopRiding();
+                if (vehicle != null) person.startRiding(vehicle);
+                for (Entity passenger : java.util.List.copyOf(pillager.getPassengers())) passenger.startRiding(person);
+                pillager.discard();
+            }
+            return;
+        }
         PathfinderMob replacement;
         if (mob instanceof Villager source && !(mob instanceof VillagerEntityMCA)) {
             if (!explicit && !shouldGetConverted(source)) return;
@@ -200,10 +264,11 @@ public final class SpawnQueue {
                     .withName(source.hasCustomName() ? source.getName().getString() : null)
                     .withGender(Gender.getRandom()).withAge(source.getAge()).withPosition(source)
                     .withType(source.getVillagerData().type().value())
-                    .withProfession(source.getVillagerData().profession().value(), source.getVillagerData().level(), source.getOffers())
+                    .withProfession(source.getVillagerData().profession().value(), source.getVillagerData().level())
                     .build(reason);
         } else if (mob instanceof ZombieVillager source && !(mob instanceof ZombieVillagerEntityMCA)) {
-            if (Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
+            // The player has already spent the apple. Vanilla owns the timer and cure credit.
+            if (source.isConverting() || Config.getInstance().fractionOfVanillaZombies >= source.getRandom().nextFloat()) return;
             replacement = ZombieVillagerFactory.newVillager(level)
                     .withName(source.hasCustomName() ? source.getName().getString() : null)
                     .withGender(Gender.getRandom()).withPosition(source).withType(source.getVillagerData().type().value())
@@ -219,6 +284,12 @@ public final class SpawnQueue {
                     .build(reason);
         } else return;
 
+        // Keep the original if a modded villager has items beyond MCA's last slot.
+        if (mob instanceof Villager original && replacement instanceof VillagerEntityMCA target
+                && !target.getInventory().canCopyFrom(original.getInventory())) {
+            FamilyTree.get(level).removeUnspawnedChild(target.getUUID());
+            return;
+        }
         if (!WorldUtils.trySpawnEntity(level, replacement, reason)) {
             if (replacement instanceof VillagerEntityMCA) FamilyTree.get(level).removeUnspawnedChild(replacement.getUUID());
             return;
@@ -289,6 +360,18 @@ public final class SpawnQueue {
 
     private void copySpawnProperties(PathfinderMob villager, PathfinderMob entity) {
         com.ancientkira.mca.compat.SickenedCompat.transfer(entity, villager);
+        if (villager instanceof VillagerEntityMCA replacement && entity instanceof Villager original) {
+            replacement.getInventory().copyFrom(original.getInventory());
+            // getOffers() can generate trades. Only touch the source after admission succeeds.
+            replacement.setOffers(original.getOffers().copy());
+            replacement.setGossips(original.getGossips().copy());
+            replacement.setVillagerXp(original.getVillagerXp());
+        } else if (villager instanceof ZombieVillager replacement && entity instanceof ZombieVillager original) {
+            var zombieAccessor = (com.ancientkira.mca.mixin.ZombieVillagerAccessor) original;
+            if (zombieAccessor.mca$getGossips() != null) replacement.setGossips(zombieAccessor.mca$getGossips().copy());
+            if (zombieAccessor.mca$getTradeOffers() != null) replacement.setTradeOffers(zombieAccessor.mca$getTradeOffers().copy());
+            replacement.setVillagerXp(original.getVillagerXp());
+        }
         if (villager instanceof ZombieVillagerEntityMCA zombieVillager && entity instanceof Zombie zombie && zombie.isBaby()) {
             zombieVillager.setBaby(true);
             zombieVillager.setAgeState(AgeState.TODDLER);
@@ -348,6 +431,8 @@ public final class SpawnQueue {
     }
 
     private boolean handlesSpawnReason(EntitySpawnReason reason) {
-        return Config.getInstance().allowedSpawnReasons.contains(reason.name().toLowerCase(Locale.ROOT));
+        var allowed = Config.getInstance().allowedSpawnReasons;
+        return allowed.contains(reason.name().toLowerCase(Locale.ROOT))
+                || reason == EntitySpawnReason.SPAWN_ITEM_USE && allowed.contains("spawn_egg");
     }
 }

@@ -101,6 +101,20 @@ public interface EntityRelationship {
         }
     }
 
+    default void onResurrection() {
+        FamilyTreeNode entry = getFamilyEntry();
+        getFamilyTree().onResurrection(entry);
+
+        UUID partnerId = entry.partner();
+        if (entry.getRelationshipState() != RelationshipState.WIDOW || !FamilyTreeNode.isValid(partnerId)) {
+            return;
+        }
+
+        getFamilyTree().getOrEmpty(partnerId)
+                .filter(partner -> !partner.isDeceased() && entry.id().equals(partner.partner()))
+                .ifPresent(entry::marry);
+    }
+
     default void marry(Entity spouse) {
         RelationshipState state = spouse instanceof Player ? RelationshipState.MARRIED_TO_PLAYER : RelationshipState.MARRIED_TO_VILLAGER;
         if (spouse instanceof ServerPlayer spouseEntity) {

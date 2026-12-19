@@ -771,6 +771,14 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
                 }
 
                 y = geneChanger(y, Genetics.FACE, getFaceCount());
+                boolean closedEyes = com.ancientkira.mca.client.resources.SkinExporter.BLINK_FACE.toString().equals(villager.getTrackedValue(VillagerLike.EYE_TEXTURE));
+                addRenderableWidget(new ButtonWidget(width / 2, y, DATA_WIDTH, 20,
+                        Component.translatable("gui.villager_editor.eyes.closed").append(": ").append(closedEyes ? "ON" : "OFF"), b -> {
+                    villager.setTrackedValue(VillagerLike.EYE_TEXTURE, closedEyes ? "" : com.ancientkira.mca.client.resources.SkinExporter.BLINK_FACE.toString());
+                    syncVillagerData();
+                    init();
+                }));
+                y += 22;
                 addGeneSlider(width / 2, y, DATA_WIDTH, Genetics.EYE_BRIGHTNESS);
                 y += 22;
 
@@ -2505,6 +2513,11 @@ public class VillagerEditorScreen extends Screen implements SkinListUpdateListen
     }
 
     void extractEntityPreview(GuiGraphicsExtractor context, int x0, int y0, int x1, int y1, int size, float offsetY, float mouseX, float mouseY, float delta, LivingEntity entity, float rotationOffset) {
+        // Preview entities are detached copies. stopSleeping() would also update a real bed.
+        if (entity.hasPose(net.minecraft.world.entity.Pose.SLEEPING) || entity.isSleeping()) {
+            entity.clearSleepingPos();
+            entity.setPose(net.minecraft.world.entity.Pose.STANDING);
+        }
         float centerX = (x0 + x1) / 2.0F;
         float centerY = (y0 + y1) / 2.0F;
         float xAngle = previewFollowsMouse ? (float) Math.atan((centerX - mouseX) / 40.0F) : 0.0F;

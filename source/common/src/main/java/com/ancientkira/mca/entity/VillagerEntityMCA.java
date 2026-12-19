@@ -905,6 +905,13 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     @Override
+    public boolean isInvulnerableTo(ServerLevel level, DamageSource source) {
+        return super.isInvulnerableTo(level, source)
+                || (getVehicle() instanceof com.ancientkira.mca.entity.CribEntity
+                        && !source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY) && !source.isCreativePlayer());
+    }
+
+    @Override
     public boolean hurtServer(ServerLevel level, DamageSource source, float damageAmount) {
         if (!isAlive() || isRemoved()) return false;
         // Older saves and converted entities can carry an unintended invulnerable flag.
@@ -2346,14 +2353,12 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     }
 
     @Override
-    public SimpleContainer getInventory() {
+    public UpdatableInventory getInventory() {
         return inventory;
     }
 
     public void setInventory(UpdatableInventory inventory) {
-        CompoundTag nbt = new CompoundTag();
-        InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
-        InventoryUtils.readFromNBT(this.registryAccess(), this.inventory, nbt);
+        this.inventory.copyFrom(inventory);
     }
 
     public void moveTowards(BlockPos pos, float speed, int closeEnoughDist) {
@@ -2411,61 +2416,44 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     @Override
     @Nullable
     public <T extends Mob> T convertTo(EntityType<T> type, ConversionParams params, ConversionParams.AfterConversion<T> afterConversion) {
-        boolean convertingToZombieVillager = !isRemoved() && type.equals(EntityType.ZOMBIE_VILLAGER);
-        if (convertingToZombieVillager) {
-            residency.leaveHome();
-            releasePoi(MemoryModuleType.HOME);
-            releasePoi(MemoryModuleType.JOB_SITE);
-            releasePoi(MemoryModuleType.POTENTIAL_JOB_SITE);
-            releasePoi(MemoryModuleType.MEETING_POINT);
+        if ((Object) type != EntityType.ZOMBIE_VILLAGER || !params.type().shouldDiscardAfterConversion()) {
+            stopUsingItem();
+            for (EquipmentSlot slot : EquipmentSlot.values()) {
+                if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
+            }
+            return super.convertTo(type, params, afterConversion);
         }
-        EntityType<? extends Mob> convertedType = convertingToZombieVillager ? getGenetics().getGender().getZombieType() : type;
 
-        UUID oldUuid = getUUID();
         VillagerData savedVillagerData = getVillagerData();
         int savedXp = getVillagerXp();
         MerchantOffers savedOffers = getOffers().copy();
-        java.util.EnumMap<EquipmentSlot, ItemStack> savedEquipment = new java.util.EnumMap<>(EquipmentSlot.class);
+
+        ZombieVillagerEntityMCA zombie = VillagerLike.convertPreservingUuid(this, getGenetics().getGender().getZombieType(),
+                params, EntitySpawnReason.CONVERSION, () -> {
+                    stopUsingItem();
+                    for (EquipmentSlot slot : EquipmentSlot.values()) {
+                        if (InventoryUtils.isTemporary(getItemBySlot(slot))) setItemSlot(slot, ItemStack.EMPTY);
+                    }
+                    residency.leaveHome();
+                    releasePoi(MemoryModuleType.JOB_SITE);
+                    releasePoi(MemoryModuleType.POTENTIAL_JOB_SITE);
+                    releasePoi(MemoryModuleType.MEETING_POINT);
+                });
+        if (zombie == null) return null;
+
+        afterConversion.finalizeConversion((T) zombie);
+        zombie.setVillagerData(savedVillagerData);
+        zombie.setGossips(getGossips().copy());
+        zombie.setTradeOffers(savedOffers);
+        zombie.setVillagerXp(savedXp);
+        zombie.setPersistenceRequired();
+        zombie.copyVillagerAttributesFrom(this);
         for (EquipmentSlot slot : EquipmentSlot.values()) {
-            if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR || slot.getType() == EquipmentSlot.Type.HAND) {
-                ItemStack stack = getItemBySlot(slot);
-                if (!stack.isEmpty()) {
-                    savedEquipment.put(slot, stack.copy());
-                }
-            }
+            setItemSlot(slot, ItemStack.EMPTY);
         }
-
-        return (T) super.convertTo((EntityType) convertedType, params, mob -> {
-            ((ConversionParams.AfterConversion) afterConversion).finalizeConversion(mob);
-
-            if (mob instanceof VillagerLike<?> zombie) {
-                zombie.copyVillagerAttributesFrom(this);
-            }
-
-            if (mob instanceof ZombieVillager zombie) {
-                ServerLevel serverLevel = (ServerLevel) level();
-                zombie.finalizeSpawn(serverLevel, serverLevel.getCurrentDifficultyAt(zombie.blockPosition()), EntitySpawnReason.CONVERSION, new Zombie.ZombieGroupData(false, true));
-                zombie.setVillagerData(savedVillagerData);
-                zombie.setGossips(getGossips().copy());
-                zombie.setTradeOffers(savedOffers);
-                zombie.setVillagerXp(savedXp);
-                zombie.setUUID(oldUuid);
-                zombie.setPersistenceRequired();
-
-                level().levelEvent(null, 1026, this.blockPosition(), 0);
-            }
-
-            if (mob instanceof ZombieVillagerEntityMCA zombie) {
-                zombie.setInventory(inventory);
-                for (var entry : savedEquipment.entrySet()) {
-                    zombie.setItemSlot(entry.getKey(), entry.getValue().copy());
-                }
-                zombie.setVillagerData(savedVillagerData);
-                zombie.setVillagerXp(savedXp);
-            }
-
-            this.discard();
-        });
+        zombie.setInventory(inventory);
+        zombie.setAgeState(getAgeState());
+        return (T) zombie;
     }
 
     @Override
@@ -2506,6 +2494,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
         armorRemovedByOrder = nbt.getBooleanOr("ArmorRemovedByOrder", false);
         shieldDisabledUntil = level().getGameTime() + Math.max(0, nbt.getIntOr("ShieldCooldown", 0));
         relations.readFromNbt(nbt);
+        relations.readConception(nbt);
         longTermMemory.readFromNbt(nbt);
         com.ancientkira.mca.server.PillagerRaids.read(this, nbt);
         readNicknames(nbt);
@@ -2568,6 +2557,7 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
 
         getTypeDataManager().save(this, nbt);
         InventoryUtils.saveToNBT(this.registryAccess(), inventory, nbt);
+        relations.writeConception(nbt);
         nbt.putString(CHAT_AI_PROMPT_KEY, getChatAIPrompt());
 
         nbt.putInt("DespawnDelay", this.despawnDelay);
@@ -2618,12 +2608,16 @@ public class VillagerEntityMCA extends Villager implements VillagerLike<Villager
     public void writeAdditionalConversionData(CompoundTag output) {
         output.putString(CHAT_AI_PROMPT_KEY, chatAIPrompt);
         writeNicknames(output);
+        longTermMemory.writeToNbt(output);
+        relations.writeConception(output);
     }
 
     @Override
     public void readAdditionalConversionData(CompoundTag input) {
         chatAIPrompt = input.getString(CHAT_AI_PROMPT_KEY).orElse("");
         readNicknames(input);
+        longTermMemory.readFromNbt(input);
+        relations.readConception(input);
     }
 
     @Override

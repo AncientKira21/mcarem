@@ -195,20 +195,26 @@ public class VillagerCommandHandler extends EntityCommandHandler<VillagerEntityM
                 return true;
             }
             case "divorceConfirm" -> {
-                ItemStack papers = ItemsMCA.DIVORCE_PAPERS.getDefaultInstance();
-                Memories memories = entity.getVillagerBrain().getMemoriesForPlayer(player);
-                if (player.getInventory().contains(papers)) {
+                var relationships = entity.getRelationships();
+                PlayerSaveData playerData = PlayerSaveData.get(player);
+                if (relationships.getPartnerUUID().filter(player.getUUID()::equals).isEmpty()
+                        || playerData.getPartnerUUID().filter(entity.getUUID()::equals).isEmpty()) {
+                    return false;
+                }
+
+                var inventory = player.getInventory();
+                int papersUsed = net.minecraft.world.ContainerHelper.clearOrCountMatchingItems(inventory,
+                        stack -> stack.is(ItemsMCA.DIVORCE_PAPERS), 1, false);
+                if (papersUsed == 1) {
+                    inventory.setChanged();
                     entity.sendChatMessage(player, "divorcePaper");
-                    player.getInventory().removeItem(papers);
-                    memories.modHearts(-20);
+                    memory.modHearts(-20);
                 } else {
                     entity.sendChatMessage(player, "divorce");
-                    memories.modHearts(-200);
+                    memory.modHearts(-200);
                 }
                 entity.getVillagerBrain().modifyMoodValue(-5);
-                entity.getRelationships().endRelationShip(RelationshipState.SINGLE);
-                PlayerSaveData playerData = PlayerSaveData.get(player);
-                playerData.endRelationShip(RelationshipState.SINGLE);
+                relationships.endRelationShip(RelationshipState.SINGLE);
                 return true;
             }
             case "armororder" -> {

@@ -34,6 +34,7 @@ import static com.ancientkira.mca.entity.ai.MemoryModuleTypeMCA.LAST_GRIEVE;
  */
 public class VillagerBrain<E extends Mob & VillagerLike<E>> {
     private static final CDataParameter<CompoundTag> MEMORIES = CParameter.create("Memories", new CompoundTag());
+    private static final CDataParameter<CompoundTag> VILLAGER_FRIENDSHIPS = CParameter.create("VillagerFriendships", new CompoundTag());
     private static final CResourceLocationParameter PERSONALITY = CParameter.create("Personality", Personality.UNASSIGNED.getId());
     private static final CDataParameter<Integer> MOOD = CParameter.create("Mood", 0);
     private static final CEnumParameter<MoveState> MOVE_STATE = CParameter.create("MoveState", MoveState.MOVE);
@@ -59,6 +60,7 @@ public class VillagerBrain<E extends Mob & VillagerLike<E>> {
     public static <E2 extends Entity> CDataManager.Builder<E2> createTrackedData(CDataManager.Builder<E2> builder) {
         return builder.addAll(
                 MEMORIES,
+                VILLAGER_FRIENDSHIPS,
                 PERSONALITY,
                 MOOD,
                 MOVE_STATE,
@@ -118,6 +120,59 @@ public class VillagerBrain<E extends Mob & VillagerLike<E>> {
                 }
             }
         }
+
+        if (entity.tickCount % 200 == 0 && entity instanceof VillagerEntityMCA villager
+                && villager.level() instanceof ServerLevel serverLevel
+                && !villager.isSleeping() && !panicking && entity.getRandom().nextInt(3) == 0) {
+            interactWithNearbyVillager(villager, serverLevel);
+        }
+    }
+
+    private void interactWithNearbyVillager(VillagerEntityMCA self, ServerLevel world) {
+        List<VillagerEntityMCA> nearby = world.getEntitiesOfClass(
+                VillagerEntityMCA.class,
+                self.getBoundingBox().inflate(6.0),
+                other -> other != self && other.isAlive() && !other.isHostile() && !self.isHostile()
+        );
+        if (nearby.isEmpty()) return;
+        VillagerEntityMCA other = nearby.get(entity.getRandom().nextInt(nearby.size()));
+        int delta = friendshipDelta(getPersonality()) + friendshipDelta(other.getVillagerBrain().getPersonality());
+        if (delta == 0) delta = 1;
+        adjustFriendship(other.getUUID(), delta);
+        other.getVillagerBrain().adjustFriendship(self.getUUID(), delta);
+        self.getLookControl().setLookAt(other);
+    }
+
+    private static int friendshipDelta(Personality p) {
+        if (p == Personality.GRUMPY || p == Personality.CRABBY || p == Personality.GREEDY) return -1;
+        if (p == Personality.FRIENDLY || p == Personality.UPBEAT || p == Personality.PLAYFUL || p == Personality.EXTROVERTED) return 2;
+        return 1;
+    }
+
+    public int getFriendship(UUID otherId) {
+        CompoundTag nbt = entity.getTrackedValue(VILLAGER_FRIENDSHIPS);
+        return nbt != null ? nbt.getIntOr(otherId.toString(), 0) : 0;
+    }
+
+    public void adjustFriendship(UUID otherId, int delta) {
+        CompoundTag existing = entity.getTrackedValue(VILLAGER_FRIENDSHIPS);
+        CompoundTag copy = existing == null ? new CompoundTag() : existing.copy();
+        int updated = Mth.clamp(copy.getIntOr(otherId.toString(), 0) + delta, -100, 100);
+        copy.putInt(otherId.toString(), updated);
+        entity.setTrackedValue(VILLAGER_FRIENDSHIPS, copy);
+    }
+
+    public Map<UUID, Integer> getFriendships() {
+        CompoundTag nbt = entity.getTrackedValue(VILLAGER_FRIENDSHIPS);
+        if (nbt == null || nbt.isEmpty()) return Collections.emptyMap();
+        Map<UUID, Integer> map = new LinkedHashMap<>();
+        for (String key : nbt.keySet()) {
+            try {
+                map.put(UUID.fromString(key), nbt.getIntOr(key, 0));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        return map;
     }
 
     public Chore getCurrentJob() {

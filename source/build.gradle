@@ -95,7 +95,7 @@ allprojects {
     }
 }
 
-def mod_version = "8.2.4.1"
+def mod_version = "8.2.5"
 ext.mcaReleaseVersion = mod_version
 
 def getAppVersion = { ->
@@ -125,7 +125,7 @@ subprojects {
     if (name in ['fabric', 'neoforge']) {
         def modLoader = name == 'fabric' ? 'fabric-quilt' : name
         tasks.withType(AbstractArchiveTask).configureEach {
-            archiveBaseName.set("mcarem-${modLoader}-${mod_version}+${rootProject.minecraft_version}")
+            archiveBaseName.set("mcarem-${modLoader}-v${mod_version}+${rootProject.minecraft_version}")
             archiveVersion.set('')
             if (singleVersionBuild) {
                 destinationDirectory.set(file('build/libs'))

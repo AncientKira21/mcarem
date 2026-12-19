@@ -10,6 +10,8 @@ import com.ancientkira.mca.network.Network;
 import com.ancientkira.mca.network.c2s.ConfigRequest;
 import com.ancientkira.mca.network.c2s.PlayerDataRequest;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.*;
@@ -19,6 +21,7 @@ public class MCAClient {
     private static final Map<UUID, PlayerDimensions.Scale> playerCollisionScales = new HashMap<>();
     public static final Set<UUID> playerDataRequests = new HashSet<>();
     private static final DestinyManager destinyManager = new DestinyManager();
+    private static boolean checkedLocalConfig;
 
     public static DestinyManager getDestinyManager() {
         return destinyManager;
@@ -94,6 +97,19 @@ public class MCAClient {
         }
 
         SpeechManager.INSTANCE.tick(client);
+    }
+
+    private static void showLocalConfigWarning(Minecraft client) {
+        if (checkedLocalConfig || !client.isGameLoadFinished()) {
+            return;
+        }
+
+        checkedLocalConfig = true;
+        if (Config.getInstance().isUsingTemporaryDefaults()) {
+            SystemToast.add(client.getToastManager(), new SystemToast.SystemToastId(10_000L),
+                    Component.translatable("mca.config.unreadable.title"),
+                    Component.translatable("mca.config.unreadable.message"));
+        }
     }
 
     public static Optional<PlayerDimensions.Scale> getPlayerCollisionScale(UUID uuid) {

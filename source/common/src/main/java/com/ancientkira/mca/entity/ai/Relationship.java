@@ -54,6 +54,7 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
     public static final Predicate IS_ORPHAN = (villager, player) -> villager.getRelationships().getFamilyEntry().getParents().allMatch(FamilyTreeNode::isDeceased);
     protected final T entity;
     private final GiftSaturation giftSaturation = new GiftSaturation();
+    @Nullable public CompoundTag conception;
 
     public Relationship(T entity) {
         this.entity = entity;
@@ -164,6 +165,28 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
         return BlocksMCA.CROSS_HEADSTONE.defaultBlockState();
     }
 
+    public void readConception(CompoundTag data) {
+        conception = entity.getTrackedValue(Pregnancy.HAS_BABY) && data.contains(Pregnancy.CONCEPTION_NBT_KEY)
+                ? data.getCompound(Pregnancy.CONCEPTION_NBT_KEY).orElseGet(CompoundTag::new).copy() : null;
+    }
+
+    public void writeConception(CompoundTag data) {
+        if (conception != null) data.put(Pregnancy.CONCEPTION_NBT_KEY, conception.copy());
+    }
+
+    void updatePendingBirth(boolean pending) {
+        if (conception != null && entity.level() instanceof ServerLevel level) {
+            Pregnancy.readOtherParent(conception).flatMap(FamilyTree.get(level)::getOrEmpty)
+                    .ifPresent(parent -> parent.setPendingBirth(entity.getUUID(), pending));
+        }
+    }
+
+    @Override
+    public void onResurrection() {
+        EntityRelationship.super.onResurrection();
+        updatePendingBirth(true);
+    }
+
     public void onDeath(DamageSource cause) {
         MinecraftServer server = entity.level().getServer();
         if (server != null) {
@@ -179,6 +202,8 @@ public class Relationship<T extends Mob & VillagerLike<T>> implements EntityRela
     private void finalizeDeath(DamageSource cause) {
         // A quick revival can happen before this deferred burial task runs.
         if (entity.isAlive() || !getFamilyEntry().isDeceased()) return;
+        // The grave keeps the conception data. Only a living parent needs the pruning hold.
+        updatePendingBirth(false);
         boolean beRemembered = getFamilyEntry().willBeRemembered();
         boolean raider = entity instanceof VillagerEntityMCA person
                 && com.ancientkira.mca.registry.ProfessionsMCA.isRaider(person.getProfession());

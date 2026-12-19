@@ -150,11 +150,11 @@ public class ChoppingTask extends AbstractChoreTask {
         BlockPos pos = origin;
         BlockState state;
 
-        while ((state = world.getBlockState(pos)).is(BlockTags.LOGS)) {
+        while (!stack.isEmpty() && (state = world.getBlockState(pos)).is(BlockTags.LOGS)) {
             if (world.destroyBlock(pos, false, villager)) {
                 pos = pos.offset(0, 1, 0);
                 villager.getInventory().addItem(new ItemStack(state.getBlock(), 1));
-                stack.hurtAndBreak(1, villager, EquipmentSlot.MAINHAND);
+                stack.hurtAndBreak(1, villager, villager.getDominantSlot());
             } else {
                 break;
             }
